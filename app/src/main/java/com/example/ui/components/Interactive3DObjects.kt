@@ -56,6 +56,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.ui.theme.CobaltBlue
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldSuccess
@@ -109,9 +112,10 @@ private fun DrawScope.drawOrbitalRing(
     cy: Float,
     unit: Float,
     dotPhase: Float? = null,
-    dotColor: Color = ElectricCyan
+    dotColor: Color = ElectricCyan,
+    reusablePath: Path = Path()
 ) {
-    val steps = 48
+    val steps = 24
     val cosTx = cos(tiltX)
     val sinTx = sin(tiltX)
     val cosTz = cos(tiltZ)
@@ -120,7 +124,6 @@ private fun DrawScope.drawOrbitalRing(
     fun ringVec(theta: Float): WebVec3 {
         val x0 = radius * cos(theta)
         val z0 = radius * sin(theta)
-        // Tilt around X then Z
         val y1 = -z0 * sinTx
         val z1 = z0 * cosTx
         val x2 = x0 * cosTz - y1 * sinTz
@@ -128,23 +131,38 @@ private fun DrawScope.drawOrbitalRing(
         return WebVec3(x2, y2, z1)
     }
 
-    for (i in 0 until steps) {
-        val t1 = (i.toFloat() / steps) * (2f * PI.toFloat())
-        val t2 = ((i + 1).toFloat() / steps) * (2f * PI.toFloat())
-        val (p1, z1) = project3D(ringVec(t1), yaw, pitch, cx, cy, unit)
-        val (p2, z2) = project3D(ringVec(t2), yaw, pitch, cx, cy, unit)
-        val avgZ = (z1 + z2) * 0.5f
-        val isFront = avgZ >= 0f
-        if (isFront == frontHalf) {
-            drawLine(
-                color = color.copy(alpha = if (isFront) 0.92f else 0.35f),
-                start = p1,
-                end = p2,
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
-            )
+    reusablePath.reset()
+    var drawingSegment = false
+    val twoPi = 2f * PI.toFloat()
+    var prevPoint: Offset? = null
+    var prevZ = 0f
+
+    for (i in 0..steps) {
+        val t = (i.toFloat() / steps) * twoPi
+        val (pt, z) = project3D(ringVec(t), yaw, pitch, cx, cy, unit)
+        val p0 = prevPoint
+        if (p0 != null) {
+            val avgZ = (prevZ + z) * 0.5f
+            val isFront = avgZ >= 0f
+            if (isFront == frontHalf) {
+                if (!drawingSegment) {
+                    reusablePath.moveTo(p0.x, p0.y)
+                    drawingSegment = true
+                }
+                reusablePath.lineTo(pt.x, pt.y)
+            } else {
+                drawingSegment = false
+            }
         }
+        prevPoint = pt
+        prevZ = z
     }
+
+    drawPath(
+        path = reusablePath,
+        color = color.copy(alpha = if (frontHalf) 0.92f else 0.35f),
+        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+    )
 
     if (dotPhase != null) {
         val (dp, dz) = project3D(ringVec(dotPhase), yaw, pitch, cx, cy, unit)
@@ -193,21 +211,26 @@ private fun WebsiteStyle3DStage(
     var phase by remember { mutableFloatStateOf(0f) }
     val pulseAnim = remember { Animatable(0f) }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     val onSurfaceColor = MaterialTheme.colorScheme.onSurface
     val surfaceColor = MaterialTheme.colorScheme.surface
 
-    LaunchedEffect(spinSpeed, autoOscillateYaw) {
-        var lastNs = 0L
-        while (true) {
-            withFrameNanos { ns ->
-                if (lastNs != 0L) {
-                    val dt = ((ns - lastNs) / 1_000_000_000f).coerceAtMost(0.05f)
-                    phase += dt * 1.5f
-                    if (!autoOscillateYaw) {
-                        yaw += dt * spinSpeed
+    LaunchedEffect(lifecycleOwner, spinSpeed, autoOscillateYaw) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var lastTickNs = 0L
+            while (true) {
+                withFrameNanos { ns ->
+                    if (lastTickNs == 0L) {
+                        lastTickNs = ns
+                    } else if (ns - lastTickNs >= 40_000_000L) {
+                        val dt = ((ns - lastTickNs) / 1_000_000_000f).coerceAtMost(0.08f)
+                        phase += dt * 1.5f
+                        if (!autoOscillateYaw) {
+                            yaw += dt * spinSpeed
+                        }
+                        lastTickNs = ns
                     }
                 }
-                lastNs = ns
             }
         }
     }
@@ -521,6 +544,10 @@ fun MarketplaceTesseract3D(
     onCycleCategory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val bulbPath = remember { Path() }
+    val filPath = remember { Path() }
+    val ringPath = remember { Path() }
+
     WebsiteStyle3DStage(
         badgeText = "Category: $selectedCategory · Tap bulb",
         accent = PurpleGlow,
@@ -550,7 +577,8 @@ fun MarketplaceTesseract3D(
             cy = cy + unit * 0.15f,
             unit = unit,
             dotPhase = phase * 1.4f,
-            dotColor = ElectricCyan
+            dotColor = ElectricCyan,
+            reusablePath = ringPath
         )
 
         // Soft purple bulb aura
@@ -568,7 +596,8 @@ fun MarketplaceTesseract3D(
         val neckBotY = by + bulbR * 1.28f
         val neckHalfW = bulbR * 0.48f
 
-        val bulbPath = Path().apply {
+        bulbPath.reset()
+        bulbPath.apply {
             moveTo(bx - neckHalfW, neckBotY)
             cubicTo(
                 bx - neckHalfW * 1.05f, neckTopY + bulbR * 0.1f,
@@ -610,7 +639,8 @@ fun MarketplaceTesseract3D(
 
         // Glowing internal filament loop (brightens on tap)
         val filamentColor = if (pulse > 0.15f) Color(0xFFFEF08A) else Color(0xFFDDD6FE).copy(alpha = 0.78f)
-        val filPath = Path().apply {
+        filPath.reset()
+        filPath.apply {
             moveTo(bx - neckHalfW * 0.42f, neckBotY - bulbR * 0.1f)
             lineTo(bx - bulbR * 0.25f, by + bulbR * 0.1f)
             cubicTo(
@@ -664,7 +694,8 @@ fun MarketplaceTesseract3D(
             cy = cy + unit * 0.15f,
             unit = unit,
             dotPhase = phase * 1.4f,
-            dotColor = ElectricCyan
+            dotColor = ElectricCyan,
+            reusablePath = ringPath
         )
     }
 }

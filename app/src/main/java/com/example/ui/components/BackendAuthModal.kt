@@ -68,7 +68,8 @@ fun BackendAuthModal(
     onRegister: (name: String, email: String, password: String) -> Unit,
     onGoogleSignInSuccess: () -> Unit,
     onGoogleSignInError: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    contextNote: String? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -114,6 +115,24 @@ fun BackendAuthModal(
                     }
                 ) {
                     Icon(Icons.Filled.Close, contentDescription = "Close authentication modal")
+                }
+            }
+
+            if (!contextNote.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_context_note_banner")
+                ) {
+                    Text(
+                        text = contextNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
                 }
             }
 

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -14,11 +15,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -36,9 +35,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
@@ -48,17 +47,22 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -79,6 +83,8 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,24 +96,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.BackendInnovation
 import com.example.data.model.ExactCategories
 import com.example.data.model.UiState
 import com.example.ui.components.BackendInnovationCard
+import com.example.ui.components.LocalEnableSharedElements
 import com.example.ui.components.MarketplaceSkeletonList
 import com.example.ui.components.MarketplaceTesseract3D
 import com.example.util.LocalHapticFeedbackManager
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -116,11 +127,16 @@ fun MarketplaceScreen(
     innovationsState: UiState<List<BackendInnovation>>,
     isRefreshing: Boolean = false,
     isOfflineCache: Boolean = false,
+    isWide: Boolean = false,
+    activeSharedDetailId: String? = null,
     searchQuery: String,
     recentSearches: List<String> = emptyList(),
     selectedCategory: String,
     selectedStage: String,
     selectedSort: String = "Featured",
+    showBookmarkedOnly: Boolean = false,
+    savedCount: Int = 0,
+    onToggleShowBookmarkedOnly: () -> Unit = {},
     onSearchChange: (String) -> Unit,
     onSubmitSearch: (String) -> Unit = onSearchChange,
     onSelectRecentSearch: (String) -> Unit = onSubmitSearch,
@@ -136,13 +152,15 @@ fun MarketplaceScreen(
     onOfflineSync: () -> Unit = onRetry,
     onOpenDetail: (BackendInnovation) -> Unit,
     onToggleLike: (BackendInnovation) -> Unit,
-    onToggleBookmark: (BackendInnovation) -> Unit
+    onToggleBookmark: (BackendInnovation) -> Unit,
+    onOpenAnalytics: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val haptics = LocalHapticFeedbackManager.current
     val focusManager = LocalFocusManager.current
     val categoryChips = remember { listOf("All") + ExactCategories.defaultItems.map { it.name } }
     val sortOptions = listOf("Featured", "Top Voted", "Funding Goal")
-    val hasActiveFilters = searchQuery.isNotBlank() || selectedCategory != "All" || selectedStage != "All" || selectedSort != "Featured"
+    val hasActiveFilters = searchQuery.isNotBlank() || selectedCategory != "All" || selectedStage != "All" || selectedSort != "Featured" || showBookmarkedOnly
     val activeFilterCount = listOf(
         selectedCategory != "All",
         selectedStage != "All",
@@ -151,6 +169,7 @@ fun MarketplaceScreen(
     var showFilterSheet by remember { mutableStateOf(false) }
     var isSearchFocused by remember { mutableStateOf(false) }
 
+    CompositionLocalProvider(LocalEnableSharedElements provides false) {
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -158,13 +177,52 @@ fun MarketplaceScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = "Explore Breakthrough Innovations",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Explore Breakthrough Innovations",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    onClick = {
+                        haptics.tap()
+                        onOpenAnalytics()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("marketplace_analytics_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PieChart,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.market_analytics_button),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
 
             val searchInteractionSource = remember { MutableInteractionSource() }
             BasicTextField(
@@ -419,6 +477,31 @@ fun MarketplaceScreen(
                         }
                     }
 
+                    FilterChip(
+                        selected = showBookmarkedOnly,
+                        onClick = {
+                            haptics.tap()
+                            onToggleShowBookmarkedOnly()
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (showBookmarkedOnly) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.marketplace_saved_chip, savedCount),
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .testTag("marketplace_saved_filter_chip")
+                    )
+
                     if (hasActiveFilters) {
                         TextButton(
                             onClick = {
@@ -460,7 +543,38 @@ fun MarketplaceScreen(
                 }
             }
 
-            if (isOfflineCache) {
+            if (showBookmarkedOnly) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("marketplace_saved_offline_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudDone,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.marketplace_saved_offline_banner),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            } else if (isOfflineCache) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -500,13 +614,38 @@ fun MarketplaceScreen(
                 }
             }
 
-            if (isRefreshing && innovationsState is UiState.Success) {
-                LinearProgressIndicator(
+            if (isRefreshing) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp)
-                        .testTag("marketplace_sync_progress")
-                )
+                        .testTag("marketplace_sync_progress"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = if (innovationsState is UiState.Loading) {
+                                "Loading innovations..."
+                            } else {
+                                "Updating innovations..."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                    )
+                }
             }
         }
 
@@ -536,7 +675,7 @@ fun MarketplaceScreen(
         ) {
         when (innovationsState) {
             UiState.Loading -> {
-                MarketplaceSkeletonList()
+                MarketplaceSkeletonList(isWide = isWide)
             }
             is UiState.Error -> {
                 Box(
@@ -563,16 +702,36 @@ fun MarketplaceScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Button(
-                                onClick = {
-                                    haptics.tap()
-                                    onRetry()
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.size(6.dp))
-                                Text("Retry")
+                                Button(
+                                    onClick = {
+                                        haptics.tap()
+                                        onRetry()
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text("Retry")
+                                }
+                                if (savedCount > 0 && !showBookmarkedOnly) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            haptics.tap()
+                                            onToggleShowBookmarkedOnly()
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("marketplace_error_open_saved")
+                                    ) {
+                                        Icon(Icons.Filled.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.size(6.dp))
+                                        Text(stringResource(R.string.marketplace_open_saved_offline, savedCount))
+                                    }
+                                }
                             }
                         }
                     }
@@ -580,7 +739,9 @@ fun MarketplaceScreen(
             }
             is UiState.Success -> {
                 val itemsList = innovationsState.data
-                if (itemsList.isEmpty()) {
+                if (itemsList.isEmpty() && isRefreshing && !showBookmarkedOnly) {
+                    MarketplaceSkeletonList(isWide = isWide)
+                } else if (itemsList.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -590,36 +751,77 @@ fun MarketplaceScreen(
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = if (showBookmarkedOnly) {
+                                Modifier.testTag("marketplace_saved_empty_state")
+                            } else {
+                                Modifier
+                            }
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_empty_marketplace),
-                                contentDescription = stringResource(R.string.cd_empty_marketplace),
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(150.dp)
-                            )
-                            Text("No innovations match your filters", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = "Try clearing search terms or switching back to All categories.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (hasActiveFilters) {
+                            if (showBookmarkedOnly && savedCount == 0) {
+                                Icon(
+                                    imageVector = Icons.Outlined.BookmarkBorder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(56.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.marketplace_saved_empty_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = stringResource(R.string.marketplace_saved_empty_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 OutlinedButton(
                                     onClick = {
                                         haptics.tap()
-                                        onClearFilters()
+                                        onToggleShowBookmarkedOnly()
                                     },
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("marketplace_saved_browse_all")
                                 ) {
-                                    Text("Reset Filters")
+                                    Text(stringResource(R.string.marketplace_browse_all))
+                                }
+                            } else {
+                                val emptyIllustrationRequest = remember(context) {
+                                    ImageRequest.Builder(context)
+                                        .data(R.drawable.img_empty_marketplace)
+                                        .size(360, 360)
+                                        .crossfade(true)
+                                        .build()
+                                }
+                                AsyncImage(
+                                    model = emptyIllustrationRequest,
+                                    contentDescription = stringResource(R.string.cd_empty_marketplace),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(150.dp)
+                                )
+                                Text("No innovations match your filters", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Try clearing search terms or switching back to All categories.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (hasActiveFilters) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            haptics.tap()
+                                            onClearFilters()
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Reset Filters")
+                                    }
                                 }
                             }
                         }
                     }
                 } else {
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        val isWide = maxWidth >= 700.dp
+                    Box(modifier = Modifier.fillMaxSize()) {
                         val listState = rememberLazyListState()
                         val gridState = rememberLazyGridState()
                         val scope = rememberCoroutineScope()
@@ -655,14 +857,27 @@ fun MarketplaceScreen(
                                         onCycleCategory = cycleNextCategory
                                     )
                                 }
-                                items(itemsList, key = { it.id }) { item ->
-                                    BackendInnovationCard(
-                                        innovation = item,
-                                        onClick = { onOpenDetail(item) },
-                                        onToggleLike = { onToggleLike(item) },
-                                        onToggleBookmark = { onToggleBookmark(item) },
-                                        modifier = Modifier.animateItem()
-                                    )
+                                itemsIndexed(itemsList, key = { _, item -> item.id }) { index, item ->
+                                    MarketplaceSpringEntryItem(
+                                        itemKey = item.id,
+                                        index = index,
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                            placementSpec = spring(
+                                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            ),
+                                            fadeOutSpec = spring(stiffness = Spring.StiffnessMedium)
+                                        )
+                                    ) {
+                                        BackendInnovationCard(
+                                            innovation = item,
+                                            onClick = { onOpenDetail(item) },
+                                            onToggleLike = { onToggleLike(item) },
+                                            onToggleBookmark = { onToggleBookmark(item) },
+                                            enableSharedTransition = activeSharedDetailId == item.id
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -678,14 +893,27 @@ fun MarketplaceScreen(
                                         onCycleCategory = cycleNextCategory
                                     )
                                 }
-                                items(itemsList, key = { it.id }) { item ->
-                                    BackendInnovationCard(
-                                        innovation = item,
-                                        onClick = { onOpenDetail(item) },
-                                        onToggleLike = { onToggleLike(item) },
-                                        onToggleBookmark = { onToggleBookmark(item) },
-                                        modifier = Modifier.animateItem()
-                                    )
+                                itemsIndexed(itemsList, key = { _, item -> item.id }) { index, item ->
+                                    MarketplaceSpringEntryItem(
+                                        itemKey = item.id,
+                                        index = index,
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                            placementSpec = spring(
+                                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            ),
+                                            fadeOutSpec = spring(stiffness = Spring.StiffnessMedium)
+                                        )
+                                    ) {
+                                        BackendInnovationCard(
+                                            innovation = item,
+                                            onClick = { onOpenDetail(item) },
+                                            onToggleLike = { onToggleLike(item) },
+                                            onToggleBookmark = { onToggleBookmark(item) },
+                                            enableSharedTransition = activeSharedDetailId == item.id
+                                        )
+                                    }
                                 }
                                 item { Spacer(Modifier.height(12.dp)) }
                             }
@@ -879,6 +1107,43 @@ fun MarketplaceScreen(
                 }
             }
         }
+    }
+    }
+}
+
+@Composable
+private fun MarketplaceSpringEntryItem(
+    itemKey: String,
+    index: Int,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val entryProgress = remember(itemKey) { Animatable(0f) }
+
+    LaunchedEffect(itemKey) {
+        if (index < 6) {
+            delay(index * 24L)
+        }
+        entryProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        )
+    }
+
+    Box(
+        modifier = modifier.graphicsLayer {
+            val value = entryProgress.value
+            alpha = value.coerceIn(0f, 1f)
+            translationY = (1f - value) * 20.dp.toPx()
+            val scale = 0.96f + 0.04f * value
+            scaleX = scale
+            scaleY = scale
+        }
+    ) {
+        content()
     }
 }
 

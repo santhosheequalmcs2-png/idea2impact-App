@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -73,12 +75,14 @@ import com.example.analytics.LocalAnalyticsTracker
 import com.example.data.model.BackendComment
 import com.example.data.model.BackendInnovation
 import com.example.data.model.DigitalNdaRecord
+import com.example.data.model.IdeaVisibilityOption
 import com.example.data.model.PitchDeckResult
 import com.example.data.model.UiState
 import com.example.ui.components.CollaborationProposalModal
 import com.example.ui.components.MutualNdaModal
 import com.example.ui.components.PitchDeckModal
 import com.example.ui.components.Prototype3DViewer
+import com.example.ui.components.clearCollaborationProposalDraft
 import com.example.ui.components.formatCurrency
 import com.example.ui.components.shareInnovationSheet
 import com.example.ui.components.sharedInnovationBounds
@@ -95,7 +99,9 @@ fun DetailScreen(
     currentUserName: String,
     signedNda: DigitalNdaRecord?,
     pitchDeckState: UiState<PitchDeckResult>?,
+    pitchDeckProgress: String = "Generating 5-slide executive investor summary...",
     isBusy: Boolean,
+    isSubmittingProposal: Boolean = isBusy,
     isInIdeaPortfolio: Boolean = false,
     isInInvestorPortfolio: Boolean = false,
     onBack: () -> Unit,
@@ -119,10 +125,10 @@ fun DetailScreen(
     onFindMatches: () -> Unit = {},
     onMessageCreator: () -> Unit = {}
 ) {
-    var commentText by remember { mutableStateOf("") }
-    var showProposalModal by remember { mutableStateOf(false) }
-    var proposalError by remember { mutableStateOf<String?>(null) }
-    var showNdaModal by remember { mutableStateOf(false) }
+    var commentText by rememberSaveable(innovation.id) { mutableStateOf("") }
+    var showProposalModal by rememberSaveable(innovation.id) { mutableStateOf(false) }
+    var proposalError by remember(innovation.id) { mutableStateOf<String?>(null) }
+    var showNdaModal by rememberSaveable(innovation.id) { mutableStateOf(false) }
     val context = LocalContext.current
     val haptics = LocalHapticFeedbackManager.current
     val analytics = LocalAnalyticsTracker.current
@@ -282,6 +288,20 @@ fun DetailScreen(
                                         )
                                     }
                                 }
+                                val visibilityOption = IdeaVisibilityOption.fromValue(innovation.visibility)
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.testTag("detail_visibility_badge")
+                                ) {
+                                    Text(
+                                        text = visibilityOption.badgeLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
                             }
 
                             Text(
@@ -395,6 +415,52 @@ fun DetailScreen(
                                 text = innovation.description,
                                 style = MaterialTheme.typography.bodyLarge
                             )
+
+                            val structuredSections = listOf(
+                                stringResource(R.string.detail_section_problem) to innovation.problemStatement,
+                                stringResource(R.string.detail_section_solution) to innovation.solutionDescription,
+                                stringResource(R.string.detail_section_details) to innovation.innovationDetails,
+                                stringResource(R.string.detail_section_target_users) to innovation.targetUsers,
+                                stringResource(R.string.detail_section_market) to innovation.marketUseCase,
+                                stringResource(R.string.detail_section_applications) to innovation.potentialApplications,
+                                stringResource(R.string.detail_section_collaboration) to innovation.collaborationRequirements,
+                                stringResource(R.string.detail_section_supporting) to innovation.supportingInfo
+                            ).filter { !it.second.isNullOrBlank() }
+
+                            if (structuredSections.isNotEmpty()) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("detail_structured_sections")
+                                ) {
+                                    structuredSections.forEach { (heading, body) ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = heading,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    text = body.orEmpty(),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -659,8 +725,9 @@ fun DetailScreen(
 
     if (showProposalModal) {
         CollaborationProposalModal(
+            innovationId = innovation.id,
             innovationTitle = innovation.title,
-            isBusy = isBusy,
+            isBusy = isSubmittingProposal,
             errorMessage = proposalError,
             onClearError = { proposalError = null },
             onSubmit = { type, amount, msg, contact ->
@@ -671,6 +738,7 @@ fun DetailScreen(
                     msg,
                     contact,
                     {
+                        clearCollaborationProposalDraft(innovation.id)
                         proposalError = null
                         showProposalModal = false
                     },
@@ -699,6 +767,7 @@ fun DetailScreen(
     if (pitchDeckState != null) {
         PitchDeckModal(
             state = pitchDeckState,
+            progressMessage = pitchDeckProgress,
             onRetry = onGeneratePitchDeck,
             onDismiss = onDismissPitchDeck
         )

@@ -101,8 +101,11 @@ class SanaPromptEngineTest {
         assertThat(evalBundle.isIdeaEvaluation).isTrue()
         assertThat(evalBundle.isGreeting).isFalse()
         assertThat(evalBundle.isUnrelatedGeneral).isFalse()
-        // When asking about "my idea", focused marketplace innovation should not hijack the prompt
-        assertThat(evalBundle.referenceContextBlock).isEmpty()
+        // When asking about "my idea", focused marketplace innovation should not hijack the prompt,
+        // while the platform similarity check explicitly records that no close match was found.
+        assertThat(evalBundle.referenceContextBlock).doesNotContain("BioCell Membrane")
+        assertThat(evalBundle.referenceContextBlock).contains("<existing_platform_ideas>")
+        assertThat(evalBundle.referenceContextBlock).contains("NO_CLOSE_MATCH")
 
         val validateFocusedBundle = SanaPromptEngine.analyzeAndBuildContext(
             prompt = "How can we validate customer demand and improve this prototype?",

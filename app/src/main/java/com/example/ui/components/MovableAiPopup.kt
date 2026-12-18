@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -41,8 +44,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.OpenInFull
@@ -80,9 +85,11 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -90,6 +97,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.analytics.LocalAnalyticsTracker
 import com.example.data.model.AiRequestPhase
 import com.example.data.model.AiStatusUiState
@@ -104,6 +112,7 @@ import com.example.util.AiNetworkHealthStatus
 import com.example.util.LocalHapticFeedbackManager
 import com.example.util.NetworkDiagnosticManager
 import com.example.util.NetworkDiagnosticState
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val POPUP_INNOVATION_PROMPTS = listOf(
@@ -157,6 +166,13 @@ fun MovableAiPopup(
         AiNetworkHealthStatus.REQUESTS_BLOCKED,
         AiNetworkHealthStatus.APP_CHECK_ISSUE
     )
+    var copiedMessageId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(copiedMessageId) {
+        if (copiedMessageId != null) {
+            delay(2000L)
+            copiedMessageId = null
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -676,6 +692,42 @@ fun MovableAiPopup(
                                                 textStyle = MaterialTheme.typography.bodySmall,
                                                 compact = true
                                             )
+                                            if (msg.isAssistant && !isCurrentlyStreaming && msg.content.isNotBlank()) {
+                                                val isCopied = copiedMessageId == msg.id
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(top = 2.dp),
+                                                    horizontalArrangement = Arrangement.End
+                                                ) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            haptics.success()
+                                                            analytics.logCopilotReplyCopied()
+                                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                            cm.setPrimaryClip(ClipData.newPlainText("AI Sana Reply", msg.content))
+                                                            copiedMessageId = msg.id
+                                                        },
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                        modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
+                                                            .testTag("popup_copy_reply_${msg.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (isCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                                            contentDescription = stringResource(R.string.cd_copy_ai_response),
+                                                            tint = if (isCopied) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text(
+                                                            text = stringResource(if (isCopied) R.string.action_copied else R.string.action_copy),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (isCopied) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             if (msg.isAssistant && !isCurrentlyStreaming && msg.isError) {
                                                 val isResume = msg.isTimeout && msg.hasPartialTimeoutOutput
                                                 val retryTag = if (msg.isTimeout) {

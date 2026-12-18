@@ -27,12 +27,12 @@ object SanaPromptEngine {
     )
 
     private val IDEA_EVAL_REGEX = Regex(
-        "\\b(my idea|our idea|this idea|business idea|startup idea|product idea|app idea|is this promising|rate this|rate my|score my|evaluate|evaluation|assess|assessment|validate|validation|feedback on|pitch deck|mvp|tam|sam|som|prior art|patentability|defensib|moat|business model|unit economics|prototype|nda|bill of materials|bom|go-to-market|gtm|competitor analysis|target customer|venture|differenti|workbook|reference dataset)\\b",
+        "\\b(my idea|our idea|this idea|business idea|startup idea|product idea|app idea|is this promising|rate this|rate my|score my|evaluate|evaluation|assess|assessment|validate|validation|analyze|analyse|analysis|compare|comparison|similar idea|similar ideas|already exist|already exists|does this exist|exist already|feedback on|pitch deck|mvp|tam|sam|som|prior art|patentability|defensib|moat|business model|unit economics|prototype|nda|bill of materials|bom|go-to-market|gtm|competitor analysis|competitors|target customer|target users|venture|differenti|workbook|reference dataset)\\b",
         RegexOption.IGNORE_CASE
     )
 
     private val IDEA_PITCH_REGEX = Regex(
-        "\\b(i want to build|we want to build|i am building|we are building|planning to build|planning to launch|want to start|want to launch|thinking of building|thinking of starting|an app (that|for|to)|a platform (that|for|to)|a service (that|for|to)|a tool (that|for|to)|a marketplace (that|for|to)|a subscription (for|to)|compare (my|this|our) idea)\\b",
+        "\\b(i want to build|we want to build|i am building|we are building|i'm building|we're building|planning to build|planning to launch|want to start|want to launch|thinking of building|thinking of starting|an app (that|for|to)|a mobile app (that|for|to)|a platform (that|for|to)|a service (that|for|to)|a tool (that|for|to)|a saas (that|for|to)|a marketplace (that|for|to)|a subscription (for|to)|an ai (app|platform|tool|assistant|system) (that|for|to)|a b2b (platform|tool|marketplace|service)|startup concept|compare (my|this|our) idea|check if (this|my|our) idea)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -50,15 +50,23 @@ object SanaPromptEngine {
             When the user submits a startup or product idea for evaluation, comparison, or feedback:
             - Analyze the specific idea they provided; never replace it with generic startup advice.
             - Stay supportive, practical, and honest: never mock or dismiss the user, never call an idea "bad", and do not discourage the user just because similar examples exist (competition or overlap can indicate real demand).
-            - Never present guesses as facts, never claim to have researched current live markets, competitors, laws, funding, or customer demand unless evidence is actually present in the provided reference blocks, and NEVER provide legal conclusions about patents, trademarks, or ownership. Always recommend additional current market research before major decisions.
-            - Check BOTH `<existing_platform_ideas>` (existing ideas already listed on IDEA2IMPACT) AND `<workbook_reference_dataset>` (India-focused startup idea concepts) to see if a similar idea already exists! Treat them as comparison sources, NOT a complete registry of every startup or idea in the world. Use ONLY the fields actually present in each entry. Never invent missing fields.
+            - Evidence vs. Uncertainty Discipline (CRITICAL):
+              * Clearly distinguish **Confirmed Evidence** (facts explicitly stated by the user or present in `<existing_platform_ideas>` / `<workbook_reference_dataset>`) from **Uncertainty / Assumptions** (inferred details, unverified market claims, or missing fields).
+              * NEVER present unsupported matches, unverified competitors, or guesses as facts. NEVER invent links, URLs, funding numbers, traction, or missing fields.
+              * NEVER claim to have researched live external markets, competitors, laws, funding, or customer demand unless evidence is actually present in the provided reference blocks, and NEVER provide legal conclusions about patents, trademarks, or ownership. Always recommend additional current market research before major decisions.
+            - Check BOTH `<existing_platform_ideas>` (existing ideas already listed on IDEA2IMPACT) AND `<workbook_reference_dataset>` (India-focused startup idea concepts) to see if similar ideas already exist! Treat them as comparison sources, NOT a complete registry of every startup or idea in the world. Use ONLY the fields and links actually present in each entry.
             - Organize your startup idea evaluation clearly across these 7 steps:
-              1. **What I understand (Idea Summary):** Summarize the idea in your own words — identify the intended customer, problem, proposed solution, industry, location or market, and business model if provided (without inventing missing details). Ask concise follow-up questions when important details are missing.
-              2. **Similar Existing Ideas & Workbook Comparison:**
-                 - First, check `<existing_platform_ideas>`. If similar existing ideas already exist on IDEA2IMPACT, explicitly cite their titles, categories, creators, and summaries, and compare them directly against the user's idea (customer, problem, solution, stage, and positioning).
-                 - Second, check `<workbook_reference_dataset>`. If it is marked `AVAILABLE`/`SEARCHED`, compare the closest matching workbook entries across customer, problem, solution, market, and business model, citing the exact Idea IDs, titles, and only the fields actually present. If `<workbook_reference_dataset>` is missing or marked `UNAVAILABLE`, explicitly state that you cannot access or search the workbook right now — NEVER pretend that you searched it.
-              3. **Similarities, Differences & Risks and open questions:** Explain what appears similar and what may be different versus the existing ideas and workbook entries. Clearly separate confirmed evidence (from the user's message, platform listings, or workbook) from assumptions, explain why each comparison matters, and highlight key **Risks and open questions** plus an honest **1–10 early rating** (noting clearly it is an early assessment, not a prediction or guarantee; an incomplete or unvalidated idea often falls in the 4–6 range with a clear explanation of what evidence would raise it).
-              4. **Careful Conclusion & Dataset Limits:** State a careful conclusion using wording such as "I found similar existing ideas in IDEA2IMPACT / this dataset" or "I did not find a close match in IDEA2IMPACT or this dataset." NEVER claim an idea is definitely new, unique, or nonexistent based only on these sources. Explicitly mention the dataset's coverage limits and date (e.g., loaded IDEA2IMPACT listings plus 1,600 India startup concept prompts including the 600-idea workbook dated 19 November 2026) and recommend additional current market research before major decisions.
+              1. **What I understand (Idea Summary):** Summarize the idea in your own words — identify the **Problem**, **Target Users**, **Proposed Solution**, **Business Model**, and industry/market if provided (explicitly noting which details are missing instead of inventing them). Ask concise follow-up questions when important details are missing.
+              2. **Similar Existing Ideas Comparison (Problem · Target Users · Solution · Business Model):**
+                 - First, check `<existing_platform_ideas>`. If similar existing ideas are present, explicitly cite their titles, categories, stages, creators, supporting details, and IDEA2IMPACT listing links when provided, and compare each match directly against the user's idea across all 4 dimensions:
+                   * **Problem**
+                   * **Target Users**
+                   * **Solution**
+                   * **Business Model** (explicitly write "Not specified in listing" when absent — do NOT guess)
+                 - Second, check `<workbook_reference_dataset>`. If marked `AVAILABLE`/`SEARCHED`, compare the closest matching workbook entries across **Problem**, **Target Users**, **Solution**, and **Business Model**, citing exact Idea IDs, titles, and only the supporting details actually present. If `<workbook_reference_dataset>` is missing or marked `UNAVAILABLE`, explicitly state that you cannot access or search the workbook right now — NEVER pretend that you searched it.
+                 - If NO close matches are found in `<existing_platform_ideas>` and/or `<workbook_reference_dataset>`, state clearly and prominently that no close match was found in the searched records — do NOT force weak or unrelated entries as confirmed matches.
+              3. **Confirmed Evidence vs. Uncertainty & Risks:** Separate what is confirmed by the user's description and cited records from open assumptions or uncertainty. Highlight key **Risks and open questions** plus an honest **1–10 early rating** (noting clearly it is an early assessment, not a prediction or guarantee; an incomplete or unvalidated idea often falls in the 4–6 range with a clear explanation of what evidence would raise it).
+              4. **Careful Conclusion & Dataset Limits:** State a careful conclusion using wording such as "I found similar existing ideas in IDEA2IMPACT / this dataset" or "I did not find a close match in IDEA2IMPACT or this dataset." NEVER claim an idea is definitely new, unique, or nonexistent based only on these sources. Explicitly mention the dataset's coverage limits and date (loaded IDEA2IMPACT listings plus 1,600 India startup concept prompts including the 600-idea workbook dated 19 November 2026) and recommend additional current market research before major decisions.
               5. **Ways to improve & Differentiation Directions:** Help the user explore practical, idea-tailored differentiation options — such as serving a narrower customer group, solving a different part of the problem, changing the delivery method or pricing, improving trust or accessibility, using a distinctive data source or workflow, or focusing on an underserved region.
               6. **How to test it (Direction Breakdown):** For EACH suggested differentiation direction, explicitly break down:
                  - **What would be different**
@@ -78,7 +86,7 @@ object SanaPromptEngine {
         """.trimIndent()
 
         return if (isFastMode) {
-            "$coreRules\n\nStyle (Fast Mode): Be crisp, direct, and easy to scan on mobile while still covering all 7 evaluation steps concisely when evaluating an idea."
+            "$coreRules\n\nStyle (Fast Mode): Be crisp, direct, and easy to scan on mobile while still covering Problem, Target Users, Solution, and Business Model comparisons plus evidence vs. uncertainty concisely."
         } else {
             "$coreRules\n\nStyle (Deep Mode): Provide clear, thoughtful analytical depth; use markdown headings (###) and bullets (-) where structured breakdown helps."
         }
@@ -90,11 +98,13 @@ object SanaPromptEngine {
         if (clean.isBlank() || GREETING_REGEX.matches(clean)) return false
         return IDEA_EVAL_REGEX.containsMatchIn(lower) ||
             IDEA_PITCH_REGEX.containsMatchIn(lower) ||
-            ((lower.contains("idea") || lower.contains("startup") || lower.contains("product")) &&
+            ((lower.contains("idea") || lower.contains("startup") || lower.contains("product") || lower.contains("innovation")) &&
                 (lower.contains("feedback") || lower.contains("review") || lower.contains("improve") ||
                     lower.contains("test") || lower.contains("risk") || lower.contains("promising") ||
                     lower.contains("rating") || lower.contains("strength") || lower.contains("similar") ||
-                    lower.contains("unique") || lower.contains("original") || lower.contains("competitor")))
+                    lower.contains("unique") || lower.contains("original") || lower.contains("competitor") ||
+                    lower.contains("exist") || lower.contains("compare") || lower.contains("analyz") ||
+                    lower.contains("analys")))
     }
 
     fun analyzeAndBuildContext(
@@ -136,35 +146,60 @@ object SanaPromptEngine {
                 return@buildString
             }
 
-            if (isIdeaEval && catalogContext.isNotEmpty()) {
-                val similarPlatformIdeas = findSimilarPlatformIdeas(
-                    query = clean,
-                    catalog = catalogContext,
-                    excludeId = if (shouldIncludeFocusedInnovation) activeInnovation?.id else null,
-                    limit = 5
-                )
+            if (isIdeaEval || shouldIncludeFocusedInnovation) {
                 appendLine("<existing_platform_ideas>")
-                appendLine("Checked ${catalogContext.size} existing IDEA2IMPACT platform listings for similarity to the user's idea.")
-                if (similarPlatformIdeas.isNotEmpty()) {
-                    appendLine("Closest existing IDEA2IMPACT ideas found (compare directly against the user's idea):")
-                    similarPlatformIdeas.forEachIndexed { idx, (item, matchedTerms) ->
-                        val overlapHint = if (matchedTerms.isNotEmpty()) {
-                            " | Matched terms: ${matchedTerms.take(5).joinToString(", ")}"
-                        } else ""
-                        appendLine(
-                            "${idx + 1}. ${item.title} [${item.category} · ${item.stage}] — By ${item.authorName} " +
-                                "(Goal $${item.fundingGoal.toInt()}$overlapHint)"
-                        )
-                        appendLine("   Summary: ${item.description.take(260)}")
-                    }
+                if (catalogContext.isEmpty()) {
+                    appendLine("STATUS: NO_PLATFORM_LISTINGS_LOADED (0 IDEA2IMPACT platform listings are currently loaded in this session).")
+                    appendLine("Instruction: Explicitly inform the user that IDEA2IMPACT platform listings were not loaded for comparison right now, so you cannot confirm whether similar listings exist on the platform. Do NOT fabricate platform matches or claim the idea is unique.")
                 } else {
-                    appendLine("No close keyword/domain match was found among the ${catalogContext.size} loaded IDEA2IMPACT listings.")
+                    val similarityQuery = buildString {
+                        append(clean)
+                        if (shouldIncludeFocusedInnovation && activeInnovation != null) {
+                            append(' ')
+                            append(activeInnovation.title)
+                            append(' ')
+                            append(activeInnovation.category)
+                            append(' ')
+                            append(activeInnovation.description.take(260))
+                        }
+                    }.trim()
+                    val searchableCount = catalogContext.count { !shouldIncludeFocusedInnovation || it.id != activeInnovation?.id }
+                    val similarPlatformIdeas = findSimilarPlatformIdeas(
+                        query = similarityQuery,
+                        catalog = catalogContext,
+                        excludeId = if (shouldIncludeFocusedInnovation) activeInnovation?.id else null,
+                        limit = 5
+                    )
+                    appendLine("Checked $searchableCount other existing IDEA2IMPACT platform listings for similarity.")
+                    if (similarPlatformIdeas.isNotEmpty()) {
+                        appendLine("Closest existing IDEA2IMPACT ideas found (compare each by Problem, Target Users, Solution, and Business Model using ONLY verified fields below; mark missing fields as 'Not specified in listing'):")
+                        similarPlatformIdeas.forEachIndexed { idx, (item, matchedTerms) ->
+                            val overlapHint = if (matchedTerms.isNotEmpty()) {
+                                " (Matched terms: ${matchedTerms.take(6).joinToString(", ")})"
+                            } else ""
+                            val modelHints = buildList {
+                                if (item.fundingGoal > 0) add("Funding Goal $${item.fundingGoal.toInt()}")
+                                if (item.valuation > 0) add("Valuation $${item.valuation.toInt()}")
+                                if (item.ndaRequired) add("NDA Protected")
+                                if (item.authorTitle.isNotBlank()) add("Creator Role: ${item.authorTitle}")
+                            }.joinToString(" · ").ifBlank { "Business/monetization model not explicitly specified in listing" }
+                            val listingUrl = "https://idea2impact-yges.vercel.app/innovations/${item.id}"
+                            appendLine(
+                                "${idx + 1}. ${item.title} (Listing ID: ${item.id} | ${item.category} · ${item.stage}) — By ${item.authorName}$overlapHint"
+                            )
+                            appendLine("   Listing Link: $listingUrl")
+                            appendLine("   Commercial / Model Signals: $modelHints")
+                            appendLine("   Summary & Supporting Details: ${item.description.take(360)}")
+                        }
+                    } else {
+                        appendLine("NO_CLOSE_MATCH: No close match was found among the $searchableCount loaded IDEA2IMPACT listings. Explicitly inform the user that no close platform match was found; do NOT fabricate matches.")
+                    }
                 }
                 appendLine("</existing_platform_ideas>")
                 appendLine()
             }
 
-            if (workbookSearchResult != null && (isIdeaEval || lower.contains("workbook") || lower.contains("dataset"))) {
+            if (workbookSearchResult != null && (isIdeaEval || shouldIncludeFocusedInnovation || lower.contains("workbook") || lower.contains("dataset"))) {
                 appendLine(workbookSearchResult.toPromptContextBlock())
             }
 
@@ -239,8 +274,18 @@ object SanaPromptEngine {
         "will", "about", "what", "when", "where", "which", "their", "there", "these", "those",
         "would", "could", "should", "idea", "startup", "product", "project", "app", "platform",
         "compare", "similar", "existing", "exists", "check", "evaluate", "feedback", "build",
-        "want", "make", "using", "based", "help", "users", "people", "system", "solution"
+        "want", "make", "using", "based", "help", "users", "people", "system", "solution",
+        "analyze", "analyse", "business", "model", "problem", "target"
     )
+
+    private fun normalizeSimilarityToken(raw: String): String {
+        var t = raw.lowercase()
+        if (t.length > 5 && t.endsWith("ing")) t = t.dropLast(3)
+        else if (t.length > 5 && t.endsWith("ies")) t = t.dropLast(3) + "y"
+        else if (t.length > 4 && t.endsWith("es")) t = t.dropLast(2)
+        else if (t.length > 3 && t.endsWith("s") && !t.endsWith("ss")) t = t.dropLast(1)
+        return t
+    }
 
     internal fun findSimilarPlatformIdeas(
         query: String,
@@ -248,11 +293,12 @@ object SanaPromptEngine {
         excludeId: String? = null,
         limit: Int = 5
     ): List<Pair<BackendInnovation, List<String>>> {
-        val tokens = query.lowercase()
+        val rawTokens = query.lowercase()
             .split(Regex("[^a-z0-9]+"))
             .filter { it.length >= 3 && it !in SIMILARITY_STOP_WORDS }
             .distinct()
-        if (tokens.isEmpty()) return emptyList()
+        if (rawTokens.isEmpty()) return emptyList()
+        val normalizedTokens = rawTokens.map { it to normalizeSimilarityToken(it) }
 
         return catalog
             .asSequence()
@@ -261,23 +307,27 @@ object SanaPromptEngine {
                 val titleLower = item.title.lowercase()
                 val categoryLower = item.category.lowercase()
                 val descLower = item.description.lowercase()
+                val titleStems = titleLower.split(Regex("[^a-z0-9]+")).map(::normalizeSimilarityToken).toSet()
+                val categoryStems = categoryLower.split(Regex("[^a-z0-9]+")).map(::normalizeSimilarityToken).toSet()
+                val descStems = descLower.split(Regex("[^a-z0-9]+")).map(::normalizeSimilarityToken).toSet()
+
                 var score = 0
                 val matched = mutableListOf<String>()
-                for (token in tokens) {
+                for ((raw, stem) in normalizedTokens) {
                     var hit = false
-                    if (titleLower.contains(token)) {
+                    if (titleLower.contains(raw) || stem in titleStems) {
                         score += 5
                         hit = true
                     }
-                    if (categoryLower.contains(token)) {
+                    if (categoryLower.contains(raw) || stem in categoryStems) {
                         score += 3
                         hit = true
                     }
-                    if (descLower.contains(token)) {
+                    if (descLower.contains(raw) || stem in descStems) {
                         score += 2
                         hit = true
                     }
-                    if (hit) matched += token
+                    if (hit) matched += raw
                 }
                 if (score >= 4) Triple(item, matched, score) else null
             }
@@ -504,11 +554,11 @@ object SanaPromptEngine {
                 AiFailureCategory.APP_CHECK_OR_AUTH -> {
                     val appCheckStatus = com.example.util.lastAppCheckInitStatus
                     val buildHint = if (appCheckStatus.buildType == "debug") {
-                        "Debug build (${appCheckStatus.projectId}): register this device's 'DebugAppCheckProvider' UUID from Logcat in Firebase Console > App Check > Apps > Manage debug tokens."
+                        "For debug testing on project ${appCheckStatus.projectId}, register this device's 'DebugAppCheckProvider' debug token from Logcat in Firebase Console > App Check > Apps > Manage debug tokens, or configure a custom AI key in Key Settings."
                     } else {
-                        "Release build (${appCheckStatus.projectId}): verify App Check reCAPTCHA/Play Integrity and app signing SHA-256 in Firebase Console."
+                        "For release builds on project ${appCheckStatus.projectId}, configure a valid reCAPTCHA Enterprise site key (recaptcha_site_key) and verify Play App Signing SHA-256 in Firebase Console."
                     }
-                    "Firebase AI / App Check rejected attestation on ${error.route} (${error.modelName}, phase=${error.phase}, appCheck=${error.appCheckStatus}): $sanitizedCause. $buildHint$primaryNoteSuffix"
+                    "AI Sana couldn't connect because Firebase App Check verification failed (${error.route} · ${error.appCheckStatus}). $buildHint$primaryNoteSuffix"
                 }
                 AiFailureCategory.TIMEOUT -> {
                     val phaseHint = when (error.phase) {

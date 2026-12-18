@@ -222,7 +222,7 @@ class MessagingRepository(
                 mapOf(
                     "name" to myName.ifBlank { "Innovator" }.take(120),
                     "role" to myRole.ifBlank { "Creator" }.take(60),
-                    "avatarUrl" to myAvatar?.take(1000)
+                    "avatarUrl" to myAvatar?.takeIf { it.length <= 1000 }
                 ).filterValues { it != null }
             )
             put(
@@ -230,7 +230,7 @@ class MessagingRepository(
                 mapOf(
                     "name" to peer.name.ifBlank { "Collaborator" }.take(120),
                     "role" to peer.role.ifBlank { "Innovator" }.take(60),
-                    "avatarUrl" to peer.avatarUrl?.take(1000)
+                    "avatarUrl" to peer.avatarUrl?.takeIf { it.length <= 1000 }
                 ).filterValues { it != null }
             )
         }
@@ -291,7 +291,7 @@ class MessagingRepository(
                 mapOf(
                     "name" to myName.ifBlank { "Innovator" }.take(120),
                     "role" to myRole.ifBlank { "Creator" }.take(60),
-                    "avatarUrl" to myAvatar?.take(1000)
+                    "avatarUrl" to myAvatar?.takeIf { it.length <= 1000 }
                 ).filterValues { it != null }
             )
             peers.forEach { p ->
@@ -301,7 +301,7 @@ class MessagingRepository(
                     mapOf(
                         "name" to p.name.ifBlank { "Collaborator" }.take(120),
                         "role" to p.role.ifBlank { "Collaborator" }.take(60),
-                        "avatarUrl" to p.avatarUrl?.take(1000)
+                        "avatarUrl" to p.avatarUrl?.takeIf { it.length <= 1000 }
                     ).filterValues { it != null }
                 )
             }
@@ -655,7 +655,7 @@ class MessagingRepository(
                 mapOf(
                     "name" to peer.name.ifBlank { "Member" }.take(120),
                     "role" to peer.role.ifBlank { "Collaborator" }.take(60),
-                    "avatarUrl" to peer.avatarUrl?.take(1000)
+                    "avatarUrl" to peer.avatarUrl?.takeIf { it.length <= 1000 }
                 ).filterValues { it != null }
             )
         }

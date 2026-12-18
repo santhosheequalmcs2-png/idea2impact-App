@@ -30,8 +30,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Handshake
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
@@ -60,10 +62,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.IdeaPortfolioEntity
 import com.example.data.local.InvestorPortfolioEntity
 import com.example.data.local.SavedProfileEntity
@@ -71,6 +77,8 @@ import com.example.data.model.AuthSyncStatus
 import com.example.data.model.AuthUser
 import com.example.data.model.BackendInnovation
 import com.example.data.model.DashboardStats
+import com.example.data.model.IdeaSubmissionDraft
+import com.example.data.model.IdeaVisibilityOption
 import com.example.data.model.UnifiedAuthSessionState
 import com.example.data.model.Proposal
 import com.example.data.model.UiState
@@ -80,9 +88,12 @@ import com.example.ui.components.FirebaseDiagnosticsCard
 import com.example.ui.components.IdeaPortfolioSection
 import com.example.ui.components.InnovationCardSkeleton
 import com.example.ui.components.InvestorPortfolioSection
+import com.example.ui.components.PrimarySubmitIdeaButton
 import com.example.ui.components.SavedProfilesSection
+import com.example.ui.theme.CobaltBlue
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.GoldAmber
+import com.example.ui.theme.PurpleGlow
 import com.example.ui.theme.RoseError
 import com.example.util.FirebaseDiagnosticsReport
 import com.example.util.LocalHapticFeedbackManager
@@ -134,6 +145,10 @@ fun DashboardScreen(
     onOpenMessages: () -> Unit = {},
     onOpenCollaborations: () -> Unit = {},
     authSessionState: UnifiedAuthSessionState = UnifiedAuthSessionState(),
+    savedIdeaDraft: IdeaSubmissionDraft? = null,
+    onSubmitNewIdea: () -> Unit = {},
+    onContinueIdeaDraft: () -> Unit = {},
+    onDiscardIdeaDraft: () -> Unit = {},
     onRetryAuthSync: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
@@ -241,6 +256,79 @@ fun DashboardScreen(
                         Icon(Icons.Filled.Login, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Login")
+                    }
+                }
+            }
+        }
+
+        // High-visibility Creator Submit New Idea CTA + Draft Resume Banner
+        item(key = "dashboard_submit_idea_header_cta") {
+            PrimarySubmitIdeaButton(
+                label = stringResource(R.string.submit_idea_cta_dashboard),
+                onClick = onSubmitNewIdea,
+                testTagName = "dashboard_submit_new_idea_button",
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        if (savedIdeaDraft != null && savedIdeaDraft.hasMeaningfulContent()) {
+            item(key = "dashboard_resume_draft_banner") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard_draft_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.EditNote,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dashboard_draft_banner_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = savedIdeaDraft.title.ifBlank { "Untitled draft · Step ${savedIdeaDraft.currentStepIndex + 1}/5" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                haptics.tap()
+                                onDiscardIdeaDraft()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("dashboard_discard_draft_button")
+                        ) {
+                            Text(stringResource(R.string.dashboard_draft_discard))
+                        }
+                        Button(
+                            onClick = {
+                                haptics.tap()
+                                onContinueIdeaDraft()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("dashboard_continue_draft_button")
+                        ) {
+                            Text(stringResource(R.string.dashboard_draft_continue))
+                        }
                     }
                 }
             }
@@ -523,16 +611,36 @@ fun DashboardScreen(
                                 when (tabIdx) {
                                     0 -> {
                                         if (stats.myInnovations.isEmpty()) {
-                                            EmptyTabMessage("No posted innovations yet.")
+                                            CreatorEmptyInnovationsState(
+                                                onSubmitFirstIdea = onSubmitNewIdea
+                                            )
                                         } else {
                                             stats.myInnovations.forEach { item ->
-                                                BackendInnovationCard(
-                                                    innovation = item,
-                                                    onClick = { onOpenDetail(item) },
-                                                    onToggleLike = { onToggleLike(item) },
-                                                    onToggleBookmark = { onToggleBookmark(item) },
-                                                    analyticsSource = "dashboard_card"
-                                                )
+                                                val visibility = IdeaVisibilityOption.fromValue(item.visibility)
+                                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    if (visibility != IdeaVisibilityOption.PUBLIC) {
+                                                        Surface(
+                                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            modifier = Modifier.testTag("dashboard_item_visibility_${item.id}")
+                                                        ) {
+                                                            Text(
+                                                                text = "Visibility: ${visibility.title}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    BackendInnovationCard(
+                                                        innovation = item,
+                                                        onClick = { onOpenDetail(item) },
+                                                        onToggleLike = { onToggleLike(item) },
+                                                        onToggleBookmark = { onToggleBookmark(item) },
+                                                        analyticsSource = "dashboard_card"
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -681,6 +789,65 @@ private fun DashboardStatCard(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun CreatorEmptyInnovationsState(
+    onSubmitFirstIdea: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("dashboard_empty_innovations_state")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(PurpleGlow, CobaltBlue)
+                        )
+                    )
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lightbulb,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+            Text(
+                text = stringResource(R.string.dashboard_empty_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = stringResource(R.string.dashboard_empty_description),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            PrimarySubmitIdeaButton(
+                label = stringResource(R.string.submit_idea_cta_first),
+                onClick = onSubmitFirstIdea,
+                testTagName = "dashboard_submit_first_idea_button",
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }

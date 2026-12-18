@@ -40,6 +40,9 @@ interface InnovationDao {
     @Query("SELECT COUNT(*) FROM cached_innovations")
     suspend fun getInnovationCount(): Int
 
+    @Query("SELECT COUNT(*) FROM cached_innovations")
+    fun observeInnovationCount(): Flow<Int>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertInnovations(items: List<CachedInnovationEntity>)
 

@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -86,9 +87,9 @@ class BackendRepository(
 
         val retryInterceptor = ExponentialBackoffRetryInterceptor(
             config = RetryPolicyConfig(
-                maxRetries = 3,
-                initialDelayMs = 1_000L,
-                maxDelayMs = 12_000L,
+                maxRetries = 2,
+                initialDelayMs = 800L,
+                maxDelayMs = 4_000L,
                 backoffMultiplier = 2.0,
                 jitterRatio = 0.25
             ),
@@ -97,10 +98,10 @@ class BackendRepository(
 
         val client = OkHttpClient.Builder()
             .protocols(listOf(Protocol.HTTP_1_1))
-            .connectTimeout(45, TimeUnit.SECONDS)
-            .readTimeout(80, TimeUnit.SECONDS)
-            .writeTimeout(45, TimeUnit.SECONDS)
-            .callTimeout(95, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(32, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .addInterceptor { chain ->
                 val token = tokenManager.getToken()
@@ -388,10 +389,12 @@ class BackendRepository(
 
     fun observeCachedCategories(): Flow<List<CategoryItem>> {
         val dao = innovationDao ?: return flowOf(ExactCategories.defaultItems)
-        return dao.observeCategories().map { cached ->
-            if (cached.isEmpty()) ExactCategories.defaultItems
-            else cached.map { it.toDomain() }
-        }
+        return dao.observeCategories()
+            .map { cached ->
+                if (cached.isEmpty()) ExactCategories.defaultItems
+                else cached.map { it.toDomain() }
+            }
+            .flowOn(Dispatchers.Default)
     }
 
     suspend fun fetchCategories(): List<CategoryItem> = withContext(Dispatchers.IO) {
@@ -432,7 +435,9 @@ class BackendRepository(
 
     fun observeRecentSearches(limit: Int = MAX_RECENT_SEARCHES): Flow<List<String>> {
         val dao = searchHistoryDao ?: return flowOf(emptyList())
-        return dao.observeRecentSearches(limit).map { entries -> entries.map { it.query } }
+        return dao.observeRecentSearches(limit)
+            .map { entries -> entries.map { it.query } }
+            .flowOn(Dispatchers.Default)
     }
 
     suspend fun recordMarketplaceSearch(query: String) = withContext(Dispatchers.IO) {
@@ -470,6 +475,12 @@ class BackendRepository(
             category = catParam,
             stage = stageParam
         ).map { list -> list.map { it.toDomain() } }
+            .flowOn(Dispatchers.Default)
+    }
+
+    fun observeInnovationCount(): Flow<Int> {
+        val dao = innovationDao ?: return flowOf(0)
+        return dao.observeInnovationCount().flowOn(Dispatchers.Default)
     }
 
     suspend fun hasCachedInnovations(): Boolean = withContext(Dispatchers.IO) {
@@ -483,14 +494,16 @@ class BackendRepository(
     ): List<BackendInnovation> = withContext(Dispatchers.IO) {
         val catParam = if (category == "All" || category.isBlank()) "" else category
         val stageParam = if (stage == "All" || stage.isBlank()) "" else stage
-        val root = executeWithColdStartRetry(retryOnTimeout = true) {
-            parseRoot(
-                api.getInnovations(
-                    search = search.trim(),
-                    category = catParam,
-                    stage = stageParam
+        val root = withTimeout(28_000L) {
+            runWithRetry(retryOnTimeout = true, maxAttempts = 1) {
+                parseRoot(
+                    api.getInnovations(
+                        search = search.trim(),
+                        category = catParam,
+                        stage = stageParam
+                    )
                 )
-            )
+            }
         }
         val array = when (root) {
             is JsonArray -> root
@@ -558,6 +571,12 @@ class BackendRepository(
 
     suspend fun cacheLikeState(id: String, isLiked: Boolean, likeCount: Int) = withContext(Dispatchers.IO) {
         innovationDao?.updateLikeState(id, isLiked, likeCount)
+    }
+
+    suspend fun cacheSubmittedInnovation(item: BackendInnovation) = withContext(Dispatchers.IO) {
+        val dao = innovationDao ?: return@withContext
+        val existingOrder = dao.getInnovationByIdOnce(item.id)?.sortOrder ?: -1
+        dao.upsertInnovation(item.toCachedEntity(sortOrder = existingOrder, cachedAt = System.currentTimeMillis()))
     }
 
     suspend fun cacheBookmarkState(id: String, isBookmarked: Boolean) = withContext(Dispatchers.IO) {

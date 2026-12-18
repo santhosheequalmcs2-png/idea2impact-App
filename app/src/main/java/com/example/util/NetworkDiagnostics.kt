@@ -169,7 +169,9 @@ object NetworkDiagnostics {
         try {
             val url = URL(targetUrl)
             connection = (url.openConnection() as HttpsURLConnection).apply {
-                requestMethod = "HEAD"
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "Idea2Impact/1.0")
+                setRequestProperty("Accept", "*/*")
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
                 instanceFollowRedirects = false
@@ -325,12 +327,17 @@ object NetworkDiagnostics {
 
         val appCheckFailed = appCheckOutcome.abortCategory != null ||
             appCheckOutcome.statusLabel.startsWith("rejected:") ||
-            appCheckOutcome.statusLabel == "empty_token"
+            appCheckOutcome.statusLabel.startsWith("unconfigured:") ||
+            appCheckOutcome.statusLabel.startsWith("probe_timeout") ||
+            appCheckOutcome.statusLabel == "empty_token" ||
+            !initStatus.initialized
 
         val appCheckSummary = buildString {
             append("${initStatus.buildType.uppercase()} · ${initStatus.projectId} · ")
             append(
                 when {
+                    !initStatus.initialized || appCheckOutcome.statusLabel.startsWith("unconfigured:") ->
+                        "Not configured (${initStatus.tokenSource})"
                     appCheckOutcome.statusLabel == "token_ready" -> "Token Ready"
                     appCheckOutcome.statusLabel == "not_initialized" -> "FirebaseApp not initialized"
                     appCheckOutcome.statusLabel.startsWith("rejected:") -> "Rejected (${appCheckOutcome.statusLabel.removePrefix("rejected:")})"
@@ -373,15 +380,22 @@ object NetworkDiagnostics {
                 val buildGuidance = if (initStatus.buildType == "debug") {
                     "For debug builds on project ${initStatus.projectId}, copy the 'DebugAppCheckProvider' UUID from Logcat into Firebase Console > App Check > Apps > Manage debug tokens."
                 } else {
-                    "For release builds on project ${initStatus.projectId}, verify the reCAPTCHA Enterprise site key and Play App Signing SHA-256 in Firebase Console."
+                    "For release builds on project ${initStatus.projectId}, configure a valid reCAPTCHA Enterprise site key (recaptcha_site_key) and verify Play App Signing SHA-256 in Firebase Console."
                 }
-                val safeDetail = SanaPromptEngine.redactSensitiveInfo(appCheckOutcome.detail).ifBlank {
+                val safeDetail = SanaPromptEngine.redactSensitiveInfo(
+                    appCheckOutcome.detail.ifBlank { initStatus.errorMessage.orEmpty() }
+                ).ifBlank {
                     appCheckOutcome.statusLabel
+                }
+                val bannerText = if (!initStatus.initialized) {
+                    "All ${serviceChecks.size} Firebase HTTPS endpoints responded, but App Check is not configured ($safeDetail)."
+                } else {
+                    "All ${serviceChecks.size} Firebase HTTPS endpoints responded, but App Check attestation failed ($safeDetail)."
                 }
                 Quad(
                     DiagnosticStatus.ERROR,
                     "Firebase Reachable · App Check Rejected",
-                    "All ${serviceChecks.size} Firebase HTTPS endpoints responded, but App Check attestation failed ($safeDetail).",
+                    bannerText,
                     buildGuidance
                 )
             }
@@ -391,14 +405,6 @@ object NetworkDiagnostics {
                     "Connected (Unvalidated Network)",
                     "Firebase endpoints responded, though Android flagged $transport as unvalidated (possible captive portal or restricted DNS).",
                     "If requests stall later, confirm your Wi-Fi or cellular data plan has full internet access."
-                )
-            }
-            !initStatus.initialized -> {
-                Quad(
-                    DiagnosticStatus.WARN,
-                    "Firebase Reachable · App Check Not Ready",
-                    "Network and Firebase HTTPS endpoints are reachable, but App Check reported '${initStatus.tokenSource}'.",
-                    "Verify App Check provider setup (${initStatus.provider}) for project ${initStatus.projectId}."
                 )
             }
             else -> {
@@ -437,6 +443,15 @@ object NetworkDiagnostics {
                 detail = "FirebaseApp is not initialized in this context."
             )
         }
+        val initStatus = lastAppCheckInitStatus
+        if (!initStatus.initialized) {
+            return AppCheckProbeOutcome(
+                statusLabel = "unconfigured:${initStatus.tokenSource}",
+                abortCategory = AiFailureCategory.APP_CHECK_OR_AUTH,
+                detail = initStatus.errorMessage
+                    ?: "Firebase App Check provider (${initStatus.provider}) is not initialized (${initStatus.tokenSource})."
+            )
+        }
         return try {
             val tokenResult = withTimeoutOrNull(APP_CHECK_TIMEOUT_MS) {
                 FirebaseAppCheck.getInstance().getAppCheckToken(false).await()
@@ -444,11 +459,13 @@ object NetworkDiagnostics {
             when {
                 tokenResult == null -> AppCheckProbeOutcome(
                     statusLabel = "probe_timeout_${APP_CHECK_TIMEOUT_MS}ms",
+                    abortCategory = AiFailureCategory.APP_CHECK_OR_AUTH,
                     detail = "App Check token fetch timed out after ${APP_CHECK_TIMEOUT_MS}ms."
                 )
                 tokenResult.token.isNotBlank() -> AppCheckProbeOutcome(statusLabel = "token_ready")
                 else -> AppCheckProbeOutcome(
                     statusLabel = "empty_token",
+                    abortCategory = AiFailureCategory.APP_CHECK_OR_AUTH,
                     detail = "App Check returned a blank token."
                 )
             }

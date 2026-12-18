@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.local.SavedProfileEntity
+import com.example.util.CircularBitmapCropper
 import com.example.data.local.toBackendTalent
 import com.example.data.model.BackendInnovation
 import com.example.data.model.BackendTalent
@@ -113,8 +114,9 @@ fun TalentScreen(
         contactInfo: String,
         shareScope: ShareIdeaScope,
         customProblemSummary: String,
+        onError: (String) -> Unit,
         onDone: () -> Unit
-    ) -> Unit = { talent, _, _, _, msg, _, _, _, onDone ->
+    ) -> Unit = { talent, _, _, _, msg, _, _, _, _, onDone ->
         onSendConnectMessage(talent, msg)
         onDone()
     },
@@ -130,6 +132,7 @@ fun TalentScreen(
     var selectedSubTab by remember { mutableIntStateOf(0) }
     var showSavedProfilesOnly by remember { mutableStateOf(false) }
     var connectTarget by remember { mutableStateOf<BackendTalent?>(null) }
+    var proposalError by remember { mutableStateOf<String?>(null) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showImportJsonDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -624,7 +627,10 @@ fun TalentScreen(
             targetTalent = target,
             availableInnovations = availableInnovations,
             isBusy = isBusy,
+            errorMessage = proposalError,
+            onClearError = { proposalError = null },
             onSend = { innovation, type, amount, message, contact, scope, summary ->
+                proposalError = null
                 onSendCollaborationProposal(
                     target,
                     innovation,
@@ -633,12 +639,18 @@ fun TalentScreen(
                     message,
                     contact,
                     scope,
-                    summary
+                    summary,
+                    { err -> proposalError = err }
                 ) {
+                    proposalError = null
+                    com.example.ui.components.clearPrivacyProposalDraft(targetTalentId = target.id)
                     connectTarget = null
                 }
             },
-            onDismiss = { connectTarget = null }
+            onDismiss = {
+                proposalError = null
+                connectTarget = null
+            }
         )
     }
 
@@ -691,8 +703,11 @@ private fun TalentCardItem(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (!talent.avatarUrl.isNullOrBlank()) {
+                    val avatarModel = remember(talent.avatarUrl) {
+                        CircularBitmapCropper.toDisplayModel(talent.avatarUrl)
+                    }
                     AsyncImage(
-                        model = talent.avatarUrl,
+                        model = avatarModel,
                         contentDescription = talent.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(52.dp).clip(CircleShape)

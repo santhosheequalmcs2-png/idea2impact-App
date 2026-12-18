@@ -50,12 +50,16 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -85,8 +89,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -108,6 +114,7 @@ import com.example.ui.theme.RoseError
 import com.example.util.AiNetworkHealthStatus
 import com.example.util.LocalHapticFeedbackManager
 import com.example.util.NetworkDiagnosticManager
+import com.example.R
 import com.example.util.NetworkDiagnosticState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -183,6 +190,7 @@ fun CopilotScreen(
     onSwitchToFastAndRetry: (String) -> Unit = {},
     onSwitchToDefaultAiAndRetry: (String) -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
+    onRetryConnection: () -> Unit = onOpenDiagnostics,
     onResetChat: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
@@ -220,6 +228,19 @@ fun CopilotScreen(
                     analytics.logCopilotImageAttached()
                 }
             }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (effectiveDiagnosticState.health == AiNetworkHealthStatus.UNKNOWN && !effectiveDiagnosticState.isChecking) {
+            resolvedDiagnosticManager.scheduleCheck(context)
+        }
+    }
+
+    LaunchedEffect(copiedMessageId) {
+        if (copiedMessageId != null) {
+            delay(2000L)
+            copiedMessageId = null
         }
     }
 
@@ -281,7 +302,23 @@ fun CopilotScreen(
                                 AiNetworkHealthStatus.REQUESTS_BLOCKED,
                                 AiNetworkHealthStatus.APP_CHECK_ISSUE
                             )
-                            if (effectiveDiagnosticState.isChecking) {
+                            if (isLoading && activeStatusLabel.isNotBlank()) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(9.dp),
+                                    strokeWidth = 1.5.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = activeStatusLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("copilot_network_status_text")
+                                )
+                            } else if (effectiveDiagnosticState.isChecking) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(9.dp),
                                     strokeWidth = 1.5.dp,
@@ -623,6 +660,127 @@ fun CopilotScreen(
             }
         }
 
+        val showConnectionErrorBanner = customApiKey.isBlank() &&
+            !effectiveDiagnosticState.isChecking &&
+            effectiveDiagnosticState.health in setOf(
+                AiNetworkHealthStatus.NO_INTERNET,
+                AiNetworkHealthStatus.FIREBASE_UNREACHABLE,
+                AiNetworkHealthStatus.REQUESTS_BLOCKED,
+                AiNetworkHealthStatus.APP_CHECK_ISSUE
+            )
+
+        AnimatedVisibility(
+            visible = showConnectionErrorBanner,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            val isAppCheckIssue = effectiveDiagnosticState.health == AiNetworkHealthStatus.APP_CHECK_ISSUE
+            val accent = if (isAppCheckIssue) GoldAmber else RoseError
+            val bannerIcon = when (effectiveDiagnosticState.health) {
+                AiNetworkHealthStatus.NO_INTERNET -> Icons.Filled.WifiOff
+                AiNetworkHealthStatus.FIREBASE_UNREACHABLE -> Icons.Filled.CloudOff
+                AiNetworkHealthStatus.REQUESTS_BLOCKED -> Icons.Filled.Shield
+                else -> Icons.Filled.WarningAmber
+            }
+            val bannerTitle = when (effectiveDiagnosticState.health) {
+                AiNetworkHealthStatus.NO_INTERNET -> stringResource(R.string.ai_conn_no_internet_title)
+                AiNetworkHealthStatus.FIREBASE_UNREACHABLE -> stringResource(R.string.ai_conn_unreachable_title)
+                AiNetworkHealthStatus.REQUESTS_BLOCKED -> stringResource(R.string.ai_conn_blocked_title)
+                AiNetworkHealthStatus.APP_CHECK_ISSUE -> stringResource(R.string.ai_conn_app_check_title)
+                else -> stringResource(R.string.ai_conn_generic_title)
+            }
+            val bannerMessage = effectiveDiagnosticState.detailMessage.ifBlank {
+                effectiveDiagnosticState.statusMessage.ifBlank {
+                    stringResource(R.string.ai_conn_generic_body)
+                }
+            }
+
+            Surface(
+                color = accent.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("copilot_connection_error_banner")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = bannerIcon,
+                            contentDescription = bannerTitle,
+                            tint = accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = bannerTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Text(
+                        text = bannerMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = {
+                                haptics.tap()
+                                onOpenDiagnostics()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("copilot_connection_details_button")
+                        ) {
+                            Text(stringResource(R.string.ai_conn_view_diagnostics))
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                haptics.tap()
+                                onRetryConnection()
+                            },
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("copilot_connection_retry_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.ai_conn_retry),
+                                color = accent,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Chat Stream
         LazyColumn(
             state = listState,
@@ -672,11 +830,16 @@ fun CopilotScreen(
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = if (showHeaderStreamingStatus) {
-                                            Modifier.testTag("copilot_status_indicator")
-                                        } else {
-                                            Modifier
-                                        }
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 6.dp)
+                                            .let { base ->
+                                                if (showHeaderStreamingStatus) {
+                                                    base.testTag("copilot_status_indicator")
+                                                } else {
+                                                    base
+                                                }
+                                            }
                                     ) {
                                         if (showHeaderStreamingStatus) {
                                             CircularProgressIndicator(
@@ -699,6 +862,8 @@ fun CopilotScreen(
                                                 msg.respondingModelLabel ?: chipModelName
                                             },
                                             style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             color = when {
                                                 msg.isError -> MaterialTheme.colorScheme.error
                                                 showHeaderStreamingStatus -> EmeraldSuccess
@@ -718,7 +883,10 @@ fun CopilotScreen(
                                                         haptics.tap()
                                                         onRegenerateLast()
                                                     },
-                                                    modifier = Modifier.testTag("regenerate_reply")
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("regenerate_reply")
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Filled.Refresh,
@@ -741,22 +909,21 @@ fun CopilotScreen(
                                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                                     cm.setPrimaryClip(ClipData.newPlainText("AI Sana Reply", msg.content))
                                                     copiedMessageId = msg.id
-                                                    scope.launch {
-                                                        delay(2000L)
-                                                        if (copiedMessageId == msg.id) copiedMessageId = null
-                                                    }
                                                 },
-                                                modifier = Modifier.testTag("copy_reply_${msg.id}")
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("copy_reply_${msg.id}")
                                             ) {
                                                 Icon(
                                                     imageVector = if (isCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                                                    contentDescription = "Copy response",
+                                                    contentDescription = stringResource(R.string.cd_copy_ai_response),
                                                     tint = if (isCopied) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(15.dp)
                                                 )
                                                 Spacer(Modifier.width(4.dp))
                                                 Text(
-                                                    text = if (isCopied) "Copied" else "Copy",
+                                                    text = stringResource(if (isCopied) R.string.action_copied else R.string.action_copy),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = if (isCopied) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -768,10 +935,11 @@ fun CopilotScreen(
 
                             if (msg.content.isBlank() && isCurrentlyStreaming) {
                                 val bubbleStatusText = when {
+                                    activeStatusLabel.isNotBlank() -> activeStatusLabel
                                     effectiveDiagnosticState.isChecking -> NetworkDiagnosticManager.LABEL_CHECKING_CONNECTION
                                     effectiveDiagnosticState.health == AiNetworkHealthStatus.NO_INTERNET ->
                                         NetworkDiagnosticManager.LABEL_NO_INTERNET
-                                    else -> activeStatusLabel.ifBlank { "Thinking..." }
+                                    else -> "Thinking..."
                                 }
                                 Column(
                                     verticalArrangement = Arrangement.spacedBy(4.dp),

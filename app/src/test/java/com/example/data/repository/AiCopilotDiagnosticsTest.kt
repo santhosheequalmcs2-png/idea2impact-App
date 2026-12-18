@@ -76,7 +76,8 @@ class AiCopilotDiagnosticsTest {
         )
         assertThat(deepIdeaBundle.isIdeaEvaluation).isTrue()
         assertThat(deepIdeaBundle.isGreeting).isFalse()
-        assertThat(deepIdeaBundle.referenceContextBlock).isEmpty()
+        assertThat(deepIdeaBundle.referenceContextBlock).doesNotContain("Solar Condenser Grid")
+        assertThat(deepIdeaBundle.referenceContextBlock).contains("NO_PLATFORM_LISTINGS_LOADED")
     }
 
     @Test
@@ -593,33 +594,33 @@ class AiCopilotDiagnosticsTest {
     }
 
     @Test
-    fun preflightOfflineAndBlocked_stillAbortBeforeCallingStreamFactory() = runBlocking {
+    fun preflightWarnings_doNotSelfAbortAndProceedDirectlyToStreamFactory() = runBlocking {
         val repo = AiCopilotRepository()
 
         for (category in listOf(AiFailureCategory.NETWORK_OFFLINE, AiFailureCategory.NETWORK_BLOCKED)) {
             var streamCalled = false
-            try {
-                repo.executeStreamWithRecovery(
-                    useFastModel = false,
-                    appCheckProbe = { "offline" },
-                    preflightCheck = {
-                        com.example.util.AppCheckProbeOutcome(
-                            statusLabel = category.name.lowercase(),
-                            abortCategory = category,
-                            detail = "Network unavailable"
-                        )
-                    },
-                    streamFactory = {
-                        streamCalled = true
-                        flow { emit("should not run") }
-                    }
-                ).toList()
-                fail("Expected preflight abort for $category")
-            } catch (e: AiCopilotDiagnosticException) {
-                assertThat(e.category).isEqualTo(category)
-                assertThat(e.phase).isEqualTo("network_preflight")
-            }
-            assertThat(streamCalled).isFalse()
+            val warnings = mutableListOf<String>()
+            val emitted = repo.executeStreamWithRecovery(
+                useFastModel = false,
+                appCheckProbe = { "probe_warning" },
+                preflightCheck = {
+                    com.example.util.AppCheckProbeOutcome(
+                        statusLabel = category.name.lowercase(),
+                        abortCategory = category,
+                        detail = "Preflight warning"
+                    )
+                },
+                streamFactory = {
+                    streamCalled = true
+                    flow { emit("Direct stream succeeded") }
+                },
+                logger = { level, msg, _ ->
+                    if (level == "W") warnings.add(msg)
+                }
+            ).toList()
+            assertThat(streamCalled).isTrue()
+            assertThat(emitted).containsExactly("Direct stream succeeded")
+            assertThat(warnings.any { it.contains("non-blocking") }).isTrue()
         }
     }
 }

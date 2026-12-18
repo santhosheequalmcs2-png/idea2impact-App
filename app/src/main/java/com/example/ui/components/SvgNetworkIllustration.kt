@@ -69,6 +69,7 @@ import com.example.ui.theme.CobaltBlue
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.PurpleGlow
+import com.example.util.CircularBitmapCropper
 
 const val DEFAULT_HERO_SVG_ASSET = "file:///android_asset/svg/global_innovation_network.svg"
 
@@ -545,8 +546,11 @@ fun InnovatorAvatarCluster(
                     .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
+                val avatarModel = remember(url) {
+                    CircularBitmapCropper.toDisplayModel(url)
+                }
                 SubcomposeAsyncImage(
-                    model = url,
+                    model = avatarModel,
                     contentDescription = "Innovator $initials",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

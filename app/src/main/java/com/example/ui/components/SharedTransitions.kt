@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 
@@ -15,6 +16,8 @@ import androidx.compose.ui.geometry.Rect
 val LocalSharedTransitionScope = compositionLocalOf<SharedTransitionScope?> { null }
 
 val LocalNavAnimatedVisibilityScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
+
+val LocalEnableSharedElements = staticCompositionLocalOf { true }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 private val SharedElementBoundsTransform = BoundsTransform { _: Rect, _: Rect ->
@@ -27,6 +30,7 @@ private val SharedElementBoundsTransform = BoundsTransform { _: Rect, _: Rect ->
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun Modifier.sharedInnovationElement(key: String): Modifier {
+    if (!LocalEnableSharedElements.current) return this
     val sharedScope = LocalSharedTransitionScope.current
     val animatedScope = LocalNavAnimatedVisibilityScope.current
     if (sharedScope == null || animatedScope == null) return this
@@ -42,6 +46,7 @@ fun Modifier.sharedInnovationElement(key: String): Modifier {
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun Modifier.sharedInnovationBounds(key: String): Modifier {
+    if (!LocalEnableSharedElements.current) return this
     val sharedScope = LocalSharedTransitionScope.current
     val animatedScope = LocalNavAnimatedVisibilityScope.current
     if (sharedScope == null || animatedScope == null) return this

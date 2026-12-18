@@ -2,16 +2,14 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -24,14 +22,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -44,12 +40,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -59,10 +55,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BackendInnovation
@@ -94,6 +91,26 @@ private data class CollabWizardPersistedState(
 private object StartCollaborationDraftStore {
     private val drafts = mutableMapOf<String, CollabWizardPersistedState>()
 
+    fun createDefault(
+        preselectedPeerId: String?,
+        preselectedPeerName: String?,
+        preselectedInnovation: BackendInnovation?
+    ): CollabWizardPersistedState {
+        return CollabWizardPersistedState(
+            title = if (preselectedInnovation != null) "${preselectedInnovation.title} · Build Sprint"
+            else if (!preselectedPeerName.isNullOrBlank()) "Collaboration with $preselectedPeerName"
+            else "",
+            description = preselectedInnovation?.description?.take(400).orEmpty(),
+            selectedInnovationId = preselectedInnovation?.id,
+            category = preselectedInnovation?.category ?: ExactCategories.defaultItems.first().name,
+            selectedPeerRoles = mutableMapOf<String, String>().apply {
+                if (!preselectedPeerId.isNullOrBlank() && !preselectedPeerId.startsWith("t_") && !preselectedPeerId.startsWith("seed_")) {
+                    put(preselectedPeerId, "Co-Founder")
+                }
+            }
+        )
+    }
+
     fun getOrCreate(
         key: String,
         preselectedPeerId: String?,
@@ -101,24 +118,61 @@ private object StartCollaborationDraftStore {
         preselectedInnovation: BackendInnovation?
     ): CollabWizardPersistedState {
         return drafts.getOrPut(key) {
-            CollabWizardPersistedState(
-                title = if (preselectedInnovation != null) "${preselectedInnovation.title} · Build Sprint"
-                else if (!preselectedPeerName.isNullOrBlank()) "Collaboration with $preselectedPeerName"
-                else "",
-                description = preselectedInnovation?.description?.take(400).orEmpty(),
-                selectedInnovationId = preselectedInnovation?.id,
-                category = preselectedInnovation?.category ?: ExactCategories.defaultItems.first().name,
-                selectedPeerRoles = mutableMapOf<String, String>().apply {
-                    if (!preselectedPeerId.isNullOrBlank() && !preselectedPeerId.startsWith("t_") && !preselectedPeerId.startsWith("seed_")) {
-                        put(preselectedPeerId, "Co-Founder")
-                    }
-                }
-            )
+            createDefault(preselectedPeerId, preselectedPeerName, preselectedInnovation)
         }
     }
 
     fun clear(key: String) {
         drafts.remove(key)
+    }
+
+    fun clearAll() {
+        drafts.clear()
+    }
+}
+
+internal fun resolveStartCollaborationDraftKey(
+    sourceConversationId: String? = null,
+    preselectedPeerId: String? = null,
+    preselectedInnovationId: String? = null
+): String {
+    return sourceConversationId
+        ?: preselectedPeerId?.let { "peer_$it" }
+        ?: preselectedInnovationId?.let { "inno_$it" }
+        ?: "default_collab_draft"
+}
+
+fun clearStartCollaborationDraft(
+    sourceConversationId: String? = null,
+    preselectedPeerId: String? = null,
+    preselectedInnovationId: String? = null
+) {
+    StartCollaborationDraftStore.clear(
+        resolveStartCollaborationDraftKey(
+            sourceConversationId = sourceConversationId,
+            preselectedPeerId = preselectedPeerId,
+            preselectedInnovationId = preselectedInnovationId
+        )
+    )
+}
+
+internal fun filterInvitableCollaborators(
+    talents: List<BackendTalent>,
+    query: String
+): List<BackendTalent> {
+    val cleanQuery = query.trim()
+    if (cleanQuery.isBlank()) return talents
+    val tokens = cleanQuery.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+    return talents.filter { talent ->
+        val searchableFields = buildString {
+            append(talent.name).append(' ')
+            append(talent.role).append(' ')
+            append(talent.roleCategory).append(' ')
+            append(talent.headline).append(' ')
+            append(talent.location).append(' ')
+            append(talent.skills.joinToString(" "))
+        }.lowercase()
+        tokens.all { token -> searchableFields.contains(token) }
     }
 }
 
@@ -138,10 +192,11 @@ fun StartCollaborationSheet(
     val haptics = LocalHapticFeedbackManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val draftKey = remember(sourceConversationId, preselectedPeerId, preselectedInnovation?.id) {
-        sourceConversationId
-            ?: preselectedPeerId?.let { "peer_$it" }
-            ?: preselectedInnovation?.id?.let { "inno_$it" }
-            ?: "default_collab_draft"
+        resolveStartCollaborationDraftKey(
+            sourceConversationId = sourceConversationId,
+            preselectedPeerId = preselectedPeerId,
+            preselectedInnovationId = preselectedInnovation?.id
+        )
     }
     val persisted = remember(draftKey) {
         StartCollaborationDraftStore.getOrCreate(
@@ -151,6 +206,7 @@ fun StartCollaborationSheet(
             preselectedInnovation = preselectedInnovation
         )
     }
+    val step1ScrollState = rememberScrollState()
 
     var step by rememberSaveable(draftKey) { mutableIntStateOf(persisted.step) }
     var title by rememberSaveable(draftKey) { mutableStateOf(persisted.title) }
@@ -166,6 +222,7 @@ fun StartCollaborationSheet(
     var referenceLink by rememberSaveable(draftKey) { mutableStateOf(persisted.referenceLink) }
     var invitationMessage by rememberSaveable(draftKey) { mutableStateOf(persisted.invitationMessage) }
     var collaboratorSearchQuery by rememberSaveable(draftKey) { mutableStateOf(persisted.collaboratorSearchQuery) }
+    var showStep1Validation by rememberSaveable(draftKey) { mutableStateOf(false) }
 
     val selectedPeerRoles = remember(draftKey) {
         mutableStateMapOf<String, String>().apply {
@@ -190,6 +247,34 @@ fun StartCollaborationSheet(
         persisted.selectedPeerRoles.putAll(selectedPeerRoles)
     }
 
+    fun resetDraft() {
+        val fresh = StartCollaborationDraftStore.createDefault(
+            preselectedPeerId = preselectedPeerId,
+            preselectedPeerName = preselectedPeerName,
+            preselectedInnovation = preselectedInnovation
+        )
+        step = fresh.step
+        title = fresh.title
+        description = fresh.description
+        selectedInnovationId = fresh.selectedInnovationId
+        category = fresh.category
+        skillsText = fresh.skillsText
+        objectives = fresh.objectives
+        deliverables = fresh.deliverables
+        timeline = fresh.timeline
+        referenceLink = fresh.referenceLink
+        invitationMessage = fresh.invitationMessage
+        collaboratorSearchQuery = fresh.collaboratorSearchQuery
+        selectedPeerRoles.clear()
+        selectedPeerRoles.putAll(fresh.selectedPeerRoles)
+        showStep1Validation = false
+        syncDraft()
+    }
+
+    DisposableEffect(draftKey) {
+        onDispose { syncDraft() }
+    }
+
     val selectedInnovation = remember(selectedInnovationId, availableInnovations) {
         availableInnovations.firstOrNull { it.id == selectedInnovationId }
     }
@@ -199,17 +284,14 @@ fun StartCollaborationSheet(
     }
 
     val filteredInvitableTalents = remember(invitableTalents, collaboratorSearchQuery) {
-        val query = collaboratorSearchQuery.trim()
-        if (query.isBlank()) {
-            invitableTalents
-        } else {
-            invitableTalents.filter { talent ->
-                talent.name.contains(query, ignoreCase = true) ||
-                    talent.role.contains(query, ignoreCase = true) ||
-                    talent.headline.contains(query, ignoreCase = true) ||
-                    talent.location.contains(query, ignoreCase = true) ||
-                    talent.skills.any { it.contains(query, ignoreCase = true) }
-            }
+        filterInvitableCollaborators(invitableTalents, collaboratorSearchQuery)
+    }
+
+    val hiddenSelectedCount = remember(selectedPeerRoles.keys.toSet(), filteredInvitableTalents, collaboratorSearchQuery) {
+        if (collaboratorSearchQuery.isBlank()) 0
+        else {
+            val visibleIds = filteredInvitableTalents.map { it.id }.toSet()
+            selectedPeerRoles.keys.count { it !in visibleIds }
         }
     }
 
@@ -250,6 +332,18 @@ fun StartCollaborationSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                TextButton(
+                    onClick = {
+                        haptics.tap()
+                        resetDraft()
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("collab_wizard_reset_button")
+                ) {
+                    Text("Reset")
+                }
                 IconButton(
                     onClick = {
                         syncDraft()
@@ -266,31 +360,41 @@ fun StartCollaborationSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(step1ScrollState),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val titleError = showStep1Validation && title.trim().length < 3
                     OutlinedTextField(
                         value = title,
                         onValueChange = {
                             title = it
                             persisted.title = it
                         },
+                        isError = titleError,
                         label = { Text("Collaboration / Project Title *") },
                         placeholder = { Text("e.g., Autonomous Grid Controller MVP") },
+                        supportingText = if (titleError) {
+                            { Text("Enter at least 3 characters for the project title.") }
+                        } else null,
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("collab_wizard_title_input")
                     )
 
+                    val descError = showStep1Validation && description.trim().length < 5
                     OutlinedTextField(
                         value = description,
                         onValueChange = {
                             description = it
                             persisted.description = it
                         },
+                        isError = descError,
                         label = { Text("Project Description *") },
                         placeholder = { Text("Describe what you are building together...") },
+                        supportingText = if (descError) {
+                            { Text("Enter at least 5 characters describing the project.") }
+                        } else null,
                         minLines = 2,
                         maxLines = 4,
                         modifier = Modifier
@@ -306,6 +410,7 @@ fun StartCollaborationSheet(
                                 onClick = {
                                     haptics.tap()
                                     category = cat
+                                    persisted.category = cat
                                 },
                                 label = { Text(cat) }
                             )
@@ -318,7 +423,10 @@ fun StartCollaborationSheet(
                             item {
                                 FilterChip(
                                     selected = selectedInnovationId == null,
-                                    onClick = { selectedInnovationId = null },
+                                    onClick = {
+                                        selectedInnovationId = null
+                                        persisted.selectedInnovationId = null
+                                    },
                                     label = { Text("None") }
                                 )
                             }
@@ -328,7 +436,11 @@ fun StartCollaborationSheet(
                                     onClick = {
                                         haptics.tap()
                                         selectedInnovationId = inn.id
-                                        if (category.isBlank()) category = inn.category
+                                        persisted.selectedInnovationId = inn.id
+                                        if (category.isBlank()) {
+                                            category = inn.category
+                                            persisted.category = inn.category
+                                        }
                                     },
                                     label = { Text(inn.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 )
@@ -338,7 +450,10 @@ fun StartCollaborationSheet(
 
                     OutlinedTextField(
                         value = skillsText,
-                        onValueChange = { skillsText = it },
+                        onValueChange = {
+                            skillsText = it
+                            persisted.skillsText = it
+                        },
                         label = { Text("Required Skills (comma-separated)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -346,7 +461,10 @@ fun StartCollaborationSheet(
 
                     OutlinedTextField(
                         value = objectives,
-                        onValueChange = { objectives = it },
+                        onValueChange = {
+                            objectives = it
+                            persisted.objectives = it
+                        },
                         label = { Text("Project Objectives") },
                         minLines = 2,
                         maxLines = 3,
@@ -355,7 +473,10 @@ fun StartCollaborationSheet(
 
                     OutlinedTextField(
                         value = deliverables,
-                        onValueChange = { deliverables = it },
+                        onValueChange = {
+                            deliverables = it
+                            persisted.deliverables = it
+                        },
                         label = { Text("Expected Deliverables") },
                         minLines = 2,
                         maxLines = 3,
@@ -370,7 +491,10 @@ fun StartCollaborationSheet(
                         COLLAB_TIMELINES.forEach { t ->
                             FilterChip(
                                 selected = timeline == t,
-                                onClick = { timeline = t },
+                                onClick = {
+                                    timeline = t
+                                    persisted.timeline = t
+                                },
                                 label = { Text(t) }
                             )
                         }
@@ -378,7 +502,10 @@ fun StartCollaborationSheet(
 
                     OutlinedTextField(
                         value = referenceLink,
-                        onValueChange = { referenceLink = it },
+                        onValueChange = {
+                            referenceLink = it
+                            persisted.referenceLink = it
+                        },
                         label = { Text("Optional Reference Link / Spec URL") },
                         placeholder = { Text("https://...") },
                         singleLine = true,
@@ -388,10 +515,17 @@ fun StartCollaborationSheet(
 
                 Button(
                     onClick = {
+                        if (title.trim().length < 3 || description.trim().length < 5) {
+                            showStep1Validation = true
+                            haptics.reject()
+                            return@Button
+                        }
+                        showStep1Validation = false
                         haptics.tap()
                         step = 2
+                        persisted.step = 2
+                        syncDraft()
                     },
-                    enabled = title.trim().length >= 3 && description.trim().length >= 5,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 50.dp)
@@ -405,88 +539,118 @@ fun StartCollaborationSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 460.dp),
+                        .weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedTextField(
                         value = invitationMessage,
-                        onValueChange = { invitationMessage = it },
+                        onValueChange = {
+                            invitationMessage = it
+                            persisted.invitationMessage = it
+                        },
                         label = { Text("Invitation Message") },
                         minLines = 2,
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Text(
-                        text = "Select Collaborators (${selectedPeerRoles.size} selected)",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Select Collaborators (${selectedPeerRoles.size} selected)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (hiddenSelectedCount > 0) {
+                            Text(
+                                text = "$hiddenSelectedCount selected outside filter",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
 
-                    if (invitableTalents.isNotEmpty()) {
-                        val searchInteractionSource = remember { MutableInteractionSource() }
-                        BasicTextField(
-                            value = collaboratorSearchQuery,
-                            onValueChange = { collaboratorSearchQuery = it },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            interactionSource = searchInteractionSource,
+                    var isSearchFocused by remember { mutableStateOf(false) }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        border = BorderStroke(
+                            width = if (isSearchFocused) 1.5.dp else 1.dp,
+                            color = if (isSearchFocused) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 40.dp)
-                                .testTag("collab_invite_search_input")
-                        ) { innerTextField ->
-                            OutlinedTextFieldDefaults.DecorationBox(
-                                value = collaboratorSearchQuery,
-                                innerTextField = innerTextField,
-                                enabled = true,
-                                singleLine = true,
-                                visualTransformation = VisualTransformation.None,
-                                interactionSource = searchInteractionSource,
-                                placeholder = {
+                                .padding(start = 12.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Search collaborators",
+                                tint = if (isSearchFocused) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (collaboratorSearchQuery.isEmpty()) {
                                     Text(
-                                        text = "Search collaborators by name, role, or skill...",
+                                        text = "Search by name, role, skill, or location...",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                },
-                                leadingIcon = {
+                                }
+                                BasicTextField(
+                                    value = collaboratorSearchQuery,
+                                    onValueChange = {
+                                        collaboratorSearchQuery = it
+                                        persisted.collaboratorSearchQuery = it
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { isSearchFocused = it.isFocused }
+                                        .testTag("collab_invite_search_input")
+                                )
+                            }
+                            if (collaboratorSearchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        haptics.tap()
+                                        collaboratorSearchQuery = ""
+                                        persisted.collaboratorSearchQuery = ""
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("collab_invite_search_clear")
+                                ) {
                                     Icon(
-                                        Icons.Filled.Search,
-                                        contentDescription = "Search collaborators",
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Clear collaborator search",
                                         modifier = Modifier.size(18.dp)
                                     )
-                                },
-                                trailingIcon = {
-                                    if (collaboratorSearchQuery.isNotEmpty()) {
-                                        IconButton(
-                                            onClick = { collaboratorSearchQuery = "" },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.Close,
-                                                contentDescription = "Clear search",
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                container = {
-                                    OutlinedTextFieldDefaults.Container(
-                                        enabled = true,
-                                        isError = false,
-                                        interactionSource = searchInteractionSource,
-                                        colors = OutlinedTextFieldDefaults.colors(),
-                                        shape = RoundedCornerShape(14.dp)
-                                    )
                                 }
-                            )
+                            }
                         }
                     }
 
@@ -518,7 +682,9 @@ fun StartCollaborationSheet(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("collab_invite_search_empty")
                         ) {
                             Row(
                                 modifier = Modifier
@@ -533,7 +699,14 @@ fun StartCollaborationSheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f)
                                 )
-                                TextButton(onClick = { collaboratorSearchQuery = "" }) {
+                                TextButton(
+                                    onClick = {
+                                        haptics.tap()
+                                        collaboratorSearchQuery = ""
+                                        persisted.collaboratorSearchQuery = ""
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
                                     Text("Clear")
                                 }
                             }
@@ -542,7 +715,8 @@ fun StartCollaborationSheet(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f, fill = false),
+                                .weight(1f, fill = false)
+                                .heightIn(min = 120.dp, max = 360.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(filteredInvitableTalents, key = { it.id }) { talent ->
@@ -560,8 +734,12 @@ fun StartCollaborationSheet(
                                         .fillMaxWidth()
                                         .clickable {
                                             haptics.tap()
-                                            if (isSelected) selectedPeerRoles.remove(talent.id)
-                                            else selectedPeerRoles[talent.id] = "Co-Founder"
+                                            if (isSelected) {
+                                                selectedPeerRoles.remove(talent.id)
+                                            } else {
+                                                selectedPeerRoles[talent.id] = "Co-Founder"
+                                            }
+                                            syncDraft()
                                         }
                                 ) {
                                     Column(modifier = Modifier.padding(10.dp)) {
@@ -574,6 +752,7 @@ fun StartCollaborationSheet(
                                                 onCheckedChange = { checked ->
                                                     if (checked) selectedPeerRoles[talent.id] = "Co-Founder"
                                                     else selectedPeerRoles.remove(talent.id)
+                                                    syncDraft()
                                                 }
                                             )
                                             Column(modifier = Modifier.weight(1f)) {
@@ -587,6 +766,15 @@ fun StartCollaborationSheet(
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                                if (talent.skills.isNotEmpty()) {
+                                                    Text(
+                                                        talent.skills.take(3).joinToString(" · "),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         }
                                         if (isSelected) {
@@ -597,7 +785,10 @@ fun StartCollaborationSheet(
                                                 items(COLLAB_ROLES) { roleOpt ->
                                                     FilterChip(
                                                         selected = assignedRole == roleOpt,
-                                                        onClick = { selectedPeerRoles[talent.id] = roleOpt },
+                                                        onClick = {
+                                                            selectedPeerRoles[talent.id] = roleOpt
+                                                            syncDraft()
+                                                        },
                                                         label = { Text(roleOpt, style = MaterialTheme.typography.labelSmall) }
                                                     )
                                                 }
@@ -615,7 +806,12 @@ fun StartCollaborationSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { step = 1 },
+                        onClick = {
+                            haptics.tap()
+                            step = 1
+                            persisted.step = 1
+                            syncDraft()
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 50.dp)
@@ -626,13 +822,14 @@ fun StartCollaborationSheet(
                     }
                     Button(
                         onClick = {
+                            if (isBusy) return@Button
                             haptics.success()
                             val invitees = selectedPeerRoles.mapNotNull { (uid, role) ->
                                 val peer = invitableTalents.firstOrNull { it.id == uid }
                                 val peerName = peer?.name ?: preselectedPeerName?.takeIf { uid == preselectedPeerId } ?: "Collaborator"
                                 InviteCollaboratorTarget(userId = uid, name = peerName, proposedRole = role)
                             }
-                            StartCollaborationDraftStore.clear(draftKey)
+                            syncDraft()
                             onLaunchCollaboration(
                                 StartCollaborationDraft(
                                     sourceConversationId = sourceConversationId,

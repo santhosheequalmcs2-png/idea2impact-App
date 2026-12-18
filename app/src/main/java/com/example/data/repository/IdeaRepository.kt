@@ -325,17 +325,23 @@ class IdeaRepository(
     ): String {
         val uid = requireUserId()
         val docRef = db.collection("innovations").document()
+        val resolvedVisibility = when (visibility.uppercase()) {
+            "PRIVATE" -> "PRIVATE"
+            "RESTRICTED" -> "RESTRICTED"
+            else -> "PUBLIC"
+        }
         val innovation = Innovation(
             creatorId = uid,
             authorName = authorProfile?.name?.ifBlank { "Innovator" }
                 ?: auth.currentUser?.displayName ?: "Innovator",
             authorHeadline = authorProfile?.headline,
-            authorAvatar = authorProfile?.avatarUrl ?: auth.currentUser?.photoUrl?.toString(),
+            authorAvatar = authorProfile?.avatarUrl?.takeIf { it.length <= 1000 }
+                ?: auth.currentUser?.photoUrl?.toString()?.take(1000),
             title = title.trim(),
             description = description.trim(),
             category = category,
             price = price.coerceAtLeast(0.0),
-            visibility = if (visibility == "PRIVATE") "PRIVATE" else "PUBLIC",
+            visibility = resolvedVisibility,
             licensing = licensing,
             funding = funding,
             ownershipConfirmed = true,
@@ -353,6 +359,89 @@ class IdeaRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docRef.path, auth)
             throw e
+        }
+    }
+
+    suspend fun submitGuidedInnovation(
+        draft: com.example.data.model.IdeaSubmissionDraft,
+        authorProfile: UserProfile?
+    ): Innovation {
+        val uid = requireUserId()
+        val docRef = db.collection("innovations").document()
+        val resolvedVisibility = when (draft.visibility.uppercase()) {
+            "PRIVATE" -> "PRIVATE"
+            "RESTRICTED" -> "RESTRICTED"
+            else -> "PUBLIC"
+        }
+        val composedDesc = draft.composeFullDescription()
+            .ifBlank { draft.shortDescription.trim() }
+            .ifBlank { draft.problemSolved.trim() }
+        val resolvedPrice = draft.parsedFundingGoal()
+        val resolvedValuation = draft.parsedValuation()
+        val innovation = Innovation(
+            id = docRef.id,
+            creatorId = uid,
+            authorName = authorProfile?.name?.ifBlank { "Innovator" }
+                ?: auth.currentUser?.displayName ?: "Innovator",
+            authorHeadline = authorProfile?.headline,
+            authorAvatar = authorProfile?.avatarUrl?.takeIf { it.length <= 1000 }
+                ?: auth.currentUser?.photoUrl?.toString()?.take(1000),
+            title = draft.title.trim(),
+            description = composedDesc,
+            shortDescription = draft.shortDescription.trim().takeIf { it.isNotEmpty() },
+            problemStatement = draft.problemSolved.trim().takeIf { it.isNotEmpty() },
+            solutionDescription = draft.solutionDescription.trim().takeIf { it.isNotEmpty() },
+            innovationDetails = draft.innovationDetails.trim().takeIf { it.isNotEmpty() },
+            targetUsers = draft.targetUsers.trim().takeIf { it.isNotEmpty() },
+            supportingInfo = draft.supportingInfo.trim().takeIf { it.isNotEmpty() },
+            marketUseCase = draft.marketUseCase.trim().takeIf { it.isNotEmpty() },
+            potentialApplications = draft.potentialApplications.trim().takeIf { it.isNotEmpty() },
+            collaborationRequirements = draft.collaborationRequirements.trim().takeIf { it.isNotEmpty() },
+            category = draft.category.trim().ifBlank { "Ideas" },
+            price = resolvedPrice,
+            valuation = resolvedValuation,
+            visibility = resolvedVisibility,
+            licensing = draft.openToLicensing,
+            funding = draft.seekingFunding,
+            ownershipConfirmed = draft.ownershipConfirmed,
+            imageUrl = draft.imageUrl.trim().takeIf { it.isNotBlank() },
+            likeCount = 0L,
+            commentCount = 0L,
+            stageIndex = draft.stageIndex.toLong().coerceIn(0L, 3L),
+            isShowcaseSeed = false
+        )
+        try {
+            docRef.set(innovation.toCreateMap()).await()
+            return innovation
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path, auth)
+            throw e
+        }
+    }
+
+    suspend fun updateInnovationVisibility(innovationId: String, visibility: String): Result<Unit> {
+        requireUserId()
+        val resolvedVisibility = when (visibility.uppercase()) {
+            "PRIVATE" -> "PRIVATE"
+            "RESTRICTED" -> "RESTRICTED"
+            else -> "PUBLIC"
+        }
+        val docRef = db.collection("innovations").document(innovationId)
+        return try {
+            docRef.update(
+                mapOf(
+                    "visibility" to resolvedVisibility,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path, auth)
+            Result.failure(e)
         }
     }
 
@@ -464,7 +553,8 @@ class IdeaRepository(
             authorId = uid,
             authorName = authorProfile?.name?.ifBlank { "Innovator" }
                 ?: auth.currentUser?.displayName ?: "Innovator",
-            authorAvatar = authorProfile?.avatarUrl ?: auth.currentUser?.photoUrl?.toString(),
+            authorAvatar = authorProfile?.avatarUrl?.takeIf { it.length <= 1000 }
+                ?: auth.currentUser?.photoUrl?.toString()?.take(1000),
             body = body.trim(),
             visibility = "PUBLIC"
         )
@@ -630,25 +720,40 @@ class IdeaRepository(
         senderProfile: UserProfile?
     ): String {
         val uid = requireUserId()
-        val resolvedInnovationId = innovationId?.trim()?.takeIf { it.isNotBlank() } ?: "none"
-        val resolvedTitle = innovationTitle.trim().ifBlank { "Direct Collaboration" }
+        val idSanitizer = Regex("[^a-zA-Z0-9_\\-]")
+        val allowedProposalTypes = setOf(
+            "Investment", "Licensing", "Co-founder", "Co-Founder",
+            "Acquisition", "Collaboration", "Mentorship", "Engineering", "Distribution"
+        )
+        val rawInnovationId = innovationId?.trim().orEmpty()
+        val resolvedInnovationId = if (rawInnovationId.isBlank() || rawInnovationId == "none") {
+            "none"
+        } else {
+            rawInnovationId.replace(idSanitizer, "_").take(120).ifBlank { "none" }
+        }
+        val resolvedRecipientId = recipientId.trim().replace(idSanitizer, "_").take(120)
+            .ifBlank { "creator_${resolvedInnovationId.take(64)}" }
+        val resolvedProposalType = proposalType.trim().takeIf { it in allowedProposalTypes } ?: "Collaboration"
+        val resolvedTitle = innovationTitle.trim().ifBlank { "Direct Collaboration" }.take(160)
+        val resolvedSenderName = (senderProfile?.name?.trim()?.ifBlank { null }
+            ?: auth.currentUser?.displayName?.trim()?.ifBlank { null }
+            ?: "Innovator").take(120)
         val proposalRef = db.collection("proposals").document()
         val proposal = Proposal(
             senderId = uid,
-            senderName = senderProfile?.name?.ifBlank { "Innovator" }
-                ?: auth.currentUser?.displayName ?: "Innovator",
-            senderHeadline = senderProfile?.headline,
-            senderLocation = senderProfile?.location,
-            recipientId = recipientId,
-            recipientName = recipientName.trim().takeIf { it.isNotBlank() },
+            senderName = resolvedSenderName,
+            senderHeadline = senderProfile?.headline?.trim()?.take(200),
+            senderLocation = senderProfile?.location?.trim()?.take(120),
+            recipientId = resolvedRecipientId,
+            recipientName = recipientName.trim().takeIf { it.isNotBlank() }?.take(120),
             innovationId = resolvedInnovationId,
             innovationTitle = resolvedTitle,
-            proposalType = proposalType,
-            amount = amount?.trim()?.takeIf { it.isNotBlank() },
-            message = message.trim(),
-            contactInfo = contactInfo?.trim()?.takeIf { it.isNotBlank() },
-            sharedIdeaScope = sharedIdeaScope.name,
-            sharedIdeaSummary = sharedIdeaSummary?.trim()?.takeIf { it.isNotBlank() },
+            proposalType = resolvedProposalType,
+            amount = amount?.trim()?.takeIf { it.isNotBlank() }?.take(120),
+            message = message.trim().take(2500),
+            contactInfo = contactInfo?.trim()?.takeIf { it.isNotBlank() }?.take(200),
+            sharedIdeaScope = sharedIdeaScope.name.take(40),
+            sharedIdeaSummary = sharedIdeaSummary?.trim()?.takeIf { it.isNotBlank() }?.take(1500),
             status = "PENDING"
         )
         try {
@@ -697,34 +802,41 @@ class IdeaRepository(
         val userRef = db.collection("users").document(uid)
         val talentRef = db.collection("talents").document(uid)
         val email = auth.currentUser?.email
-        val avatarUrl = auth.currentUser?.photoUrl?.toString()
+        val fallbackAvatarUrl = auth.currentUser?.photoUrl?.toString()?.take(1000)
 
-        val updatedUser = UserProfile(
-            userId = uid,
-            name = name.trim().ifBlank { "Innovator" },
-            email = email,
-            role = role,
-            headline = headline.trim(),
-            bio = bio.trim(),
-            skills = skills,
-            location = location.trim(),
-            avatarUrl = avatarUrl
-        )
-        val updatedTalent = TalentProfile(
-            userId = uid,
-            name = updatedUser.name,
-            role = role,
-            headline = headline.trim(),
-            bio = bio.trim(),
-            skills = skills,
-            location = location.trim(),
-            avatarUrl = avatarUrl,
-            projectsCount = existingProjectsCount,
-            isPublic = isPublic
-        )
         try {
             val batch = db.batch()
             val userSnap = userRef.get().await()
+            val existingAvatar = if (userSnap.exists()) {
+                userSnap.getString("avatarUrl")?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            val resolvedAvatarUrl = existingAvatar ?: fallbackAvatarUrl
+
+            val updatedUser = UserProfile(
+                userId = uid,
+                name = name.trim().ifBlank { "Innovator" },
+                email = email,
+                role = role,
+                headline = headline.trim(),
+                bio = bio.trim(),
+                skills = skills,
+                location = location.trim(),
+                avatarUrl = resolvedAvatarUrl
+            )
+            val updatedTalent = TalentProfile(
+                userId = uid,
+                name = updatedUser.name,
+                role = role,
+                headline = headline.trim(),
+                bio = bio.trim(),
+                skills = skills,
+                location = location.trim(),
+                avatarUrl = resolvedAvatarUrl,
+                projectsCount = existingProjectsCount,
+                isPublic = isPublic
+            )
             if (userSnap.exists()) {
                 batch.update(userRef, updatedUser.toUpdateMap())
             } else {
@@ -742,6 +854,105 @@ class IdeaRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, userRef.path, auth)
             throw e
+        }
+    }
+
+    /**
+     * Updates the signed-in user's display name, bio, and optional avatarUrl directly in the
+     * Firestore `users` collection (and keeps an existing `talents` card in sync if present),
+     * preserving all other profile fields and adhering strictly to `firestore.rules`.
+     */
+    suspend fun updateDisplayNameAndBio(
+        displayName: String,
+        bio: String,
+        avatarUrl: String? = null
+    ): Result<UserProfile> {
+        val cleanName = displayName.trim()
+        val cleanBio = bio.trim()
+        val cleanAvatar = avatarUrl?.trim()?.takeIf { it.isNotEmpty() }?.take(65536)
+        if (cleanName.isEmpty() || cleanName.length > 100) {
+            return Result.failure(
+                IllegalArgumentException("Display name must be between 1 and 100 characters.")
+            )
+        }
+        if (cleanBio.length > 2000) {
+            return Result.failure(
+                IllegalArgumentException("Bio must be 2,000 characters or fewer.")
+            )
+        }
+
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+
+        val userRef = db.collection("users").document(uid)
+        val talentRef = db.collection("talents").document(uid)
+        val email = auth.currentUser?.email
+        val fallbackAvatarUrl = auth.currentUser?.photoUrl?.toString()?.take(1000)
+
+        return try {
+            val batch = db.batch()
+            val userSnap = userRef.get().await()
+            val existingProfile = if (userSnap.exists()) {
+                userSnap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            } else {
+                null
+            }
+
+            val resultingProfile = if (userSnap.exists()) {
+                val updates = mutableMapOf<String, Any>(
+                    "name" to cleanName,
+                    "bio" to cleanBio,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanAvatar != null) {
+                    updates["avatarUrl"] = cleanAvatar
+                }
+                batch.update(userRef, updates)
+                (existingProfile ?: UserProfile(userId = uid)).copy(
+                    id = uid,
+                    userId = uid,
+                    name = cleanName,
+                    bio = cleanBio,
+                    avatarUrl = cleanAvatar ?: existingProfile?.avatarUrl ?: fallbackAvatarUrl
+                )
+            } else {
+                val created = UserProfile(
+                    id = uid,
+                    userId = uid,
+                    name = cleanName,
+                    email = email,
+                    role = "Creator",
+                    bio = cleanBio,
+                    avatarUrl = cleanAvatar ?: fallbackAvatarUrl
+                )
+                batch.set(userRef, created.toCreateMap())
+                created
+            }
+
+            // Keep an existing collaborator talent document in sync if one has already been created.
+            val talentSnap = talentRef.get().await()
+            if (talentSnap.exists()) {
+                val talentUpdates = mutableMapOf<String, Any>(
+                    "name" to cleanName,
+                    "bio" to cleanBio,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanAvatar != null) {
+                    talentUpdates["avatarUrl"] = cleanAvatar
+                }
+                batch.update(talentRef, talentUpdates)
+            }
+
+            batch.commit().await()
+            Result.success(resultingProfile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, userRef.path, auth)
+            Result.failure(e)
         }
     }
 

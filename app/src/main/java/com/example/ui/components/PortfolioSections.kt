@@ -74,6 +74,7 @@ import com.example.data.local.skills
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.GoldAmber
 import com.example.ui.theme.RoseError
+import com.example.util.CircularBitmapCropper
 import com.example.util.LocalHapticFeedbackManager
 
 private val IDEA_PRIORITY_TAGS = listOf("High Priority", "Validating", "MVP Ready", "Archive")
@@ -1288,8 +1289,11 @@ fun SavedProfilesSection(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             if (!profile.avatarUrl.isNullOrBlank()) {
+                                val avatarModel = remember(profile.avatarUrl) {
+                                    CircularBitmapCropper.toDisplayModel(profile.avatarUrl)
+                                }
                                 AsyncImage(
-                                    model = profile.avatarUrl,
+                                    model = avatarModel,
                                     contentDescription = profile.name,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.size(44.dp).clip(CircleShape)

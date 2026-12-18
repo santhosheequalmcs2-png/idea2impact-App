@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
@@ -68,38 +70,39 @@ fun MarkdownMessageContent(
 ) {
     val blocks = remember(raw) { parseMarkdownBlocks(raw) }
 
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
-    ) {
-        blocks.forEach { block ->
-            when (block) {
-                is MarkdownBlock.TextBlock -> {
-                    if (block.text.isNotBlank()) {
-                        Text(
-                            text = formatMarkdownText(
-                                raw = block.text,
-                                primaryAccent = primaryAccent,
-                                codeBg = codeBg,
-                                compact = compact
-                            ),
-                            style = textStyle,
-                            color = textColor
+    SelectionContainer(modifier = modifier) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
+        ) {
+            blocks.forEach { block ->
+                when (block) {
+                    is MarkdownBlock.TextBlock -> {
+                        if (block.text.isNotBlank()) {
+                            Text(
+                                text = formatMarkdownText(
+                                    raw = block.text,
+                                    primaryAccent = primaryAccent,
+                                    codeBg = codeBg,
+                                    compact = compact
+                                ),
+                                style = textStyle,
+                                color = textColor
+                            )
+                        }
+                    }
+                    is MarkdownBlock.CodeBlock -> {
+                        CodeSnippetCard(
+                            language = block.language,
+                            code = block.code,
+                            compact = compact
                         )
                     }
-                }
-                is MarkdownBlock.CodeBlock -> {
-                    CodeSnippetCard(
-                        language = block.language,
-                        code = block.code,
-                        compact = compact
-                    )
-                }
-                MarkdownBlock.DividerBlock -> {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                        modifier = Modifier.padding(vertical = 2.dp)
-                    )
+                    MarkdownBlock.DividerBlock -> {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
+                    }
                 }
             }
         }
@@ -124,46 +127,48 @@ private fun CodeSnippetCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = language.ifBlank { "code" }.uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace
-                    ),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                TextButton(
-                    onClick = {
-                        haptics.success()
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("AI Sana Code", code))
-                        copied = true
-                        scope.launch {
-                            delay(1800L)
-                            copied = false
-                        }
-                    },
-                    modifier = Modifier.height(30.dp)
+            DisableSelection {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                        contentDescription = "Copy code snippet",
-                        tint = if (copied) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
                     Text(
-                        text = if (copied) "Copied" else "Copy",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = if (copied) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                        text = language.ifBlank { "code" }.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace
+                        ),
+                        color = MaterialTheme.colorScheme.primary
                     )
+                    TextButton(
+                        onClick = {
+                            haptics.success()
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("AI Sana Code", code))
+                            copied = true
+                            scope.launch {
+                                delay(1800L)
+                                copied = false
+                            }
+                        },
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                            contentDescription = "Copy code snippet",
+                            tint = if (copied) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (copied) "Copied" else "Copy",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = if (copied) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))

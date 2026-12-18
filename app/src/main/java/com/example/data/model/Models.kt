@@ -75,7 +75,7 @@ data class UserProfile(
             "bio" to bio?.take(2000),
             "skills" to skills.take(20).map { it.take(64) },
             "location" to location?.take(120),
-            "avatarUrl" to avatarUrl?.take(1000),
+            "avatarUrl" to avatarUrl?.take(65536),
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -92,7 +92,7 @@ data class UserProfile(
             "bio" to bio?.take(2000),
             "skills" to skills.take(20).map { it.take(64) },
             "location" to location?.take(120),
-            "avatarUrl" to avatarUrl?.take(1000),
+            "avatarUrl" to avatarUrl?.take(65536),
             "updatedAt" to FieldValue.serverTimestamp()
         )
         @Suppress("UNCHECKED_CAST")
@@ -109,8 +109,18 @@ data class Innovation(
     val authorAvatar: String? = null,
     val title: String = "",
     val description: String = "",
+    val shortDescription: String? = null,
+    val problemStatement: String? = null,
+    val solutionDescription: String? = null,
+    val innovationDetails: String? = null,
+    val targetUsers: String? = null,
+    val supportingInfo: String? = null,
+    val marketUseCase: String? = null,
+    val potentialApplications: String? = null,
+    val collaborationRequirements: String? = null,
     val category: String = "Ideas",
     val price: Double = 0.0,
+    val valuation: Double? = null,
     val visibility: String = "PUBLIC",
     val licensing: Boolean = true,
     val funding: Boolean = true,
@@ -126,6 +136,11 @@ data class Innovation(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun toCreateMap(): Map<String, Any> {
+        val cleanVisibility = when (visibility.uppercase()) {
+            "PRIVATE" -> "PRIVATE"
+            "RESTRICTED" -> "RESTRICTED"
+            else -> "PUBLIC"
+        }
         val raw = mutableMapOf<String, Any?>(
             "creatorId" to creatorId,
             "authorName" to authorName.take(120),
@@ -133,9 +148,19 @@ data class Innovation(
             "authorAvatar" to authorAvatar?.take(1000),
             "title" to title.take(140),
             "description" to description.take(10000),
+            "shortDescription" to shortDescription?.trim()?.takeIf { it.isNotEmpty() }?.take(500),
+            "problemStatement" to problemStatement?.trim()?.takeIf { it.isNotEmpty() }?.take(2000),
+            "solutionDescription" to solutionDescription?.trim()?.takeIf { it.isNotEmpty() }?.take(4000),
+            "innovationDetails" to innovationDetails?.trim()?.takeIf { it.isNotEmpty() }?.take(4000),
+            "targetUsers" to targetUsers?.trim()?.takeIf { it.isNotEmpty() }?.take(1000),
+            "supportingInfo" to supportingInfo?.trim()?.takeIf { it.isNotEmpty() }?.take(2000),
+            "marketUseCase" to marketUseCase?.trim()?.takeIf { it.isNotEmpty() }?.take(2000),
+            "potentialApplications" to potentialApplications?.trim()?.takeIf { it.isNotEmpty() }?.take(2000),
+            "collaborationRequirements" to collaborationRequirements?.trim()?.takeIf { it.isNotEmpty() }?.take(1500),
             "category" to category.take(60),
             "price" to price.coerceIn(0.0, 100_000_000.0),
-            "visibility" to visibility,
+            "valuation" to valuation?.coerceIn(0.0, 10_000_000_000.0),
+            "visibility" to cleanVisibility,
             "licensing" to licensing,
             "funding" to funding,
             "ownershipConfirmed" to ownershipConfirmed,
@@ -152,12 +177,27 @@ data class Innovation(
     }
 
     fun toOwnerUpdateMap(): Map<String, Any> {
+        val cleanVisibility = when (visibility.uppercase()) {
+            "PRIVATE" -> "PRIVATE"
+            "RESTRICTED" -> "RESTRICTED"
+            else -> "PUBLIC"
+        }
         val raw = mutableMapOf<String, Any?>(
             "title" to title.take(140),
             "description" to description.take(10000),
+            "shortDescription" to shortDescription?.trim()?.takeIf { it.isNotEmpty() }?.take(500),
+            "problemStatement" to problemStatement?.trim()?.takeIf { it.isNotEmpty() }?.take(2000),
+            "solutionDescription" to solutionDescription?.trim()?.takeIf { it.isNotEmpty() }?.take(4000),
+            "innovationDetails" to innovationDetails?.trim()?.takeIf { it.isNotEmpty() }?.take(4000),
+            "targetUsers" to targetUsers?.trim()?.takeIf { it.isNotEmpty() }?.take(1000),
+            "supportingInfo" to supportingInfo?.trim()?.takeIf { it.isNotEmpty() }?.take(2000),
+            "marketUseCase" to marketUseCase?.trim()?.takeIf { it.isNotEmpty() }?.take(2000),
+            "potentialApplications" to potentialApplications?.trim()?.takeIf { it.isNotEmpty() }?.take(2000),
+            "collaborationRequirements" to collaborationRequirements?.trim()?.takeIf { it.isNotEmpty() }?.take(1500),
             "category" to category.take(60),
             "price" to price.coerceIn(0.0, 100_000_000.0),
-            "visibility" to visibility,
+            "valuation" to valuation?.coerceIn(0.0, 10_000_000_000.0),
+            "visibility" to cleanVisibility,
             "licensing" to licensing,
             "funding" to funding,
             "imageUrl" to imageUrl?.takeIf { it.isNotBlank() }?.take(1000),
@@ -169,6 +209,54 @@ data class Innovation(
         )
         @Suppress("UNCHECKED_CAST")
         return raw.filterValues { it != null } as Map<String, Any>
+    }
+
+    fun toBackendInnovation(
+        isLiked: Boolean = false,
+        isBookmarked: Boolean = false
+    ): BackendInnovation {
+        val resolvedStage = when (stageIndex.toInt()) {
+            0 -> "Idea"
+            1 -> "Prototype"
+            2 -> "MVP"
+            3 -> "Launched"
+            else -> "Idea"
+        }
+        val resolvedValuation = valuation?.takeIf { it > 0.0 }
+            ?: (price * 6.0).coerceAtLeast(250_000.0)
+        return BackendInnovation(
+            id = id,
+            title = title,
+            description = description,
+            category = category,
+            stage = resolvedStage,
+            fundingGoal = price,
+            valuation = resolvedValuation,
+            imageUrl = imageUrl,
+            authorId = creatorId,
+            authorName = authorName.ifBlank { "Innovator" },
+            authorTitle = authorHeadline?.takeIf { it.isNotBlank() } ?: "Creator",
+            authorAvatar = authorAvatar,
+            isVerifiedCreator = true,
+            likeCount = likeCount.toInt(),
+            commentCount = commentCount.toInt(),
+            isLiked = isLiked,
+            isBookmarked = isBookmarked,
+            ndaRequired = visibility != "PUBLIC" || licensing,
+            createdAt = createdAt?.toDate()?.toInstant()?.toString().orEmpty(),
+            visibility = visibility,
+            shortDescription = shortDescription,
+            problemStatement = problemStatement,
+            solutionDescription = solutionDescription,
+            innovationDetails = innovationDetails,
+            targetUsers = targetUsers,
+            supportingInfo = supportingInfo,
+            marketUseCase = marketUseCase,
+            potentialApplications = potentialApplications,
+            collaborationRequirements = collaborationRequirements,
+            licensingOpen = licensing,
+            fundingOpen = funding
+        )
     }
 }
 
@@ -225,7 +313,7 @@ data class TalentProfile(
             "bio" to bio.take(2000),
             "skills" to skills.take(20).map { it.take(64) },
             "location" to location.take(120),
-            "avatarUrl" to avatarUrl?.takeIf { it.isNotBlank() }?.take(1000),
+            "avatarUrl" to avatarUrl?.takeIf { it.isNotBlank() }?.take(65536),
             "projectsCount" to projectsCount.coerceIn(0L, 1000L),
             "isPublic" to isPublic,
             "createdAt" to FieldValue.serverTimestamp(),
@@ -243,7 +331,7 @@ data class TalentProfile(
             "bio" to bio.take(2000),
             "skills" to skills.take(20).map { it.take(64) },
             "location" to location.take(120),
-            "avatarUrl" to avatarUrl?.takeIf { it.isNotBlank() }?.take(1000),
+            "avatarUrl" to avatarUrl?.takeIf { it.isNotBlank() }?.take(65536),
             "projectsCount" to projectsCount.coerceIn(0L, 1000L),
             "isPublic" to isPublic,
             "updatedAt" to FieldValue.serverTimestamp()

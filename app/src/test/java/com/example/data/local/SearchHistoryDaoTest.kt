@@ -148,7 +148,8 @@ class SearchHistoryDaoTest {
             .addMigrations(
                 Idea2ImpactDatabase.MIGRATION_1_2,
                 Idea2ImpactDatabase.MIGRATION_2_3,
-                Idea2ImpactDatabase.MIGRATION_3_4
+                Idea2ImpactDatabase.MIGRATION_3_4,
+                Idea2ImpactDatabase.MIGRATION_4_5
             )
             .allowMainThreadQueries()
             .build()

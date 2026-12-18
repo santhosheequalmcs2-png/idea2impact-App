@@ -1,6 +1,6 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -10,7 +10,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,74 +21,67 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
+/**
+ * Animates opacity in the draw/graphicsLayer phase so skeleton loaders never trigger
+ * 60 FPS full-tree recompositions on the Main Thread.
+ */
 @Composable
-private fun rememberShimmerBrush(widthPx: Int): Brush {
-    val transition = rememberInfiniteTransition(label = "skeleton_shimmer")
-    val safeWidth = widthPx.coerceAtLeast(600).toFloat()
-    val progress by transition.animateFloat(
-        initialValue = -0.6f,
-        targetValue = 1.6f,
+private fun rememberSkeletonPulseAlpha(): State<Float> {
+    val transition = rememberInfiniteTransition(label = "skeleton_pulse")
+    return transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.92f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1250, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
+            animation = tween(durationMillis = 950, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
         ),
-        label = "shimmer_sweep"
-    )
-    val startX = progress * safeWidth
-    val bandWidth = (safeWidth * 0.48f).coerceAtLeast(220f)
-    val base = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)
-    val midHighlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-    val peakHighlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
-    return Brush.linearGradient(
-        colors = listOf(base, midHighlight, peakHighlight, midHighlight, base),
-        start = Offset(startX - bandWidth, 0f),
-        end = Offset(startX, bandWidth * 0.65f)
+        label = "skeleton_pulse_alpha"
     )
 }
 
 @Composable
 fun InnovationCardSkeleton(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pulseAlphaState: State<Float>? = null
 ) {
-    var widthPx by remember { mutableIntStateOf(0) }
-    val brush = rememberShimmerBrush(widthPx)
+    val alphaState = pulseAlphaState ?: rememberSkeletonPulseAlpha()
+    val placeholderColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
 
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = modifier
-            .fillMaxWidth()
-            .onSizeChanged { widthPx = it.width }
+        modifier = modifier.fillMaxWidth()
     ) {
-        Column {
+        Column(
+            modifier = Modifier.graphicsLayer { alpha = alphaState.value }
+        ) {
             // Thumbnail + floating badge skeletons matching BackendInnovationCard
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(172.dp)
-                    .background(brush)
+                    .background(placeholderColor)
             ) {
                 Row(
                     modifier = Modifier
@@ -104,14 +96,14 @@ fun InnovationCardSkeleton(
                             .width(84.dp)
                             .height(22.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
                     )
                     Box(
                         modifier = Modifier
                             .width(72.dp)
                             .height(22.dp)
                             .clip(RoundedCornerShape(20.dp))
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
                     )
                 }
             }
@@ -125,21 +117,21 @@ fun InnovationCardSkeleton(
                         .fillMaxWidth(0.74f)
                         .height(18.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(brush)
+                        .background(placeholderColor)
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(12.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(brush)
+                        .background(placeholderColor)
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.85f)
                         .height(12.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(brush)
+                        .background(placeholderColor)
                 )
 
                 // Funding Goal & Valuation skeleton strip
@@ -152,14 +144,14 @@ fun InnovationCardSkeleton(
                             .weight(1f)
                             .height(46.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(brush)
+                            .background(placeholderColor)
                     )
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .height(46.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(brush)
+                            .background(placeholderColor)
                     )
                 }
 
@@ -177,14 +169,14 @@ fun InnovationCardSkeleton(
                             modifier = Modifier
                                 .size(30.dp)
                                 .clip(CircleShape)
-                                .background(brush)
+                                .background(placeholderColor)
                         )
                         Box(
                             modifier = Modifier
                                 .width(105.dp)
                                 .height(12.dp)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(brush)
+                                .background(placeholderColor)
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -192,13 +184,13 @@ fun InnovationCardSkeleton(
                             modifier = Modifier
                                 .size(26.dp)
                                 .clip(CircleShape)
-                                .background(brush)
+                                .background(placeholderColor)
                         )
                         Box(
                             modifier = Modifier
                                 .size(26.dp)
                                 .clip(CircleShape)
-                                .background(brush)
+                                .background(placeholderColor)
                         )
                     }
                 }
@@ -208,32 +200,84 @@ fun InnovationCardSkeleton(
 }
 
 @Composable
-fun MarketplaceSkeletonList(modifier: Modifier = Modifier) {
-    BoxWithConstraints(modifier = modifier.fillMaxSize().testTag("marketplace_skeleton_loader")) {
-        val isWide = maxWidth >= 700.dp
-        if (isWide) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                contentPadding = PaddingValues(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                userScrollEnabled = false,
-                modifier = Modifier.fillMaxSize()
+fun MarketplaceSkeletonList(
+    isWide: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val pulseAlphaState = rememberSkeletonPulseAlpha()
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+            .testTag("marketplace_skeleton_loader"),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("marketplace_loading_indicator")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(4) {
-                    InnovationCardSkeleton()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.4.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Loading innovations...",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Fetching the latest ideas from the marketplace.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                )
+            }
+        }
+
+        if (isWide) {
+            repeat(2) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    InnovationCardSkeleton(
+                        modifier = Modifier.weight(1f),
+                        pulseAlphaState = pulseAlphaState
+                    )
+                    InnovationCardSkeleton(
+                        modifier = Modifier.weight(1f),
+                        pulseAlphaState = pulseAlphaState
+                    )
                 }
             }
         } else {
-            LazyColumn(
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                userScrollEnabled = false,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(3) {
-                    InnovationCardSkeleton()
-                }
+            repeat(3) {
+                InnovationCardSkeleton(pulseAlphaState = pulseAlphaState)
             }
         }
     }
@@ -241,22 +285,23 @@ fun MarketplaceSkeletonList(modifier: Modifier = Modifier) {
 
 @Composable
 fun TalentCardSkeleton(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pulseAlphaState: State<Float>? = null
 ) {
-    var widthPx by remember { mutableIntStateOf(0) }
-    val brush = rememberShimmerBrush(widthPx)
+    val alphaState = pulseAlphaState ?: rememberSkeletonPulseAlpha()
+    val placeholderColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
 
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = modifier
-            .fillMaxWidth()
-            .onSizeChanged { widthPx = it.width }
+        modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier
+                .graphicsLayer { alpha = alphaState.value }
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -267,7 +312,7 @@ fun TalentCardSkeleton(
                     modifier = Modifier
                         .size(52.dp)
                         .clip(CircleShape)
-                        .background(brush)
+                        .background(placeholderColor)
                 )
                 Column(
                     modifier = Modifier.weight(1f),
@@ -278,14 +323,14 @@ fun TalentCardSkeleton(
                             .fillMaxWidth(0.54f)
                             .height(16.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(brush)
+                            .background(placeholderColor)
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.76f)
                             .height(12.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(brush)
+                            .background(placeholderColor)
                     )
                 }
             }
@@ -294,14 +339,14 @@ fun TalentCardSkeleton(
                     .fillMaxWidth()
                     .height(13.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(brush)
+                    .background(placeholderColor)
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.82f)
                     .height(13.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(brush)
+                    .background(placeholderColor)
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 repeat(3) {
@@ -310,7 +355,7 @@ fun TalentCardSkeleton(
                             .width(72.dp)
                             .height(24.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(brush)
+                            .background(placeholderColor)
                     )
                 }
             }
@@ -325,14 +370,14 @@ fun TalentCardSkeleton(
                         .width(96.dp)
                         .height(14.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(brush)
+                        .background(placeholderColor)
                 )
                 Box(
                     modifier = Modifier
                         .width(156.dp)
                         .height(42.dp)
                         .clip(RoundedCornerShape(24.dp))
-                        .background(brush)
+                        .background(placeholderColor)
                 )
             }
         }
@@ -341,6 +386,7 @@ fun TalentCardSkeleton(
 
 @Composable
 fun TalentSkeletonList(modifier: Modifier = Modifier) {
+    val pulseAlphaState = rememberSkeletonPulseAlpha()
     LazyColumn(
         modifier = modifier.fillMaxSize().testTag("talent_skeleton_loader"),
         contentPadding = PaddingValues(16.dp),
@@ -348,7 +394,7 @@ fun TalentSkeletonList(modifier: Modifier = Modifier) {
         userScrollEnabled = false
     ) {
         items(4) {
-            TalentCardSkeleton()
+            TalentCardSkeleton(pulseAlphaState = pulseAlphaState)
         }
     }
 }

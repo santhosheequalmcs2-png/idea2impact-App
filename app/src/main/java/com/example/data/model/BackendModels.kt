@@ -81,7 +81,19 @@ data class BackendInnovation(
     val isLiked: Boolean,
     val isBookmarked: Boolean,
     val ndaRequired: Boolean = true,
-    val createdAt: String = ""
+    val createdAt: String = "",
+    val visibility: String = "PUBLIC",
+    val shortDescription: String? = null,
+    val problemStatement: String? = null,
+    val solutionDescription: String? = null,
+    val innovationDetails: String? = null,
+    val targetUsers: String? = null,
+    val supportingInfo: String? = null,
+    val marketUseCase: String? = null,
+    val potentialApplications: String? = null,
+    val collaborationRequirements: String? = null,
+    val licensingOpen: Boolean = true,
+    val fundingOpen: Boolean = true
 )
 
 data class BackendComment(

@@ -272,6 +272,38 @@ fun EditCollaboratorProfileDialog(
     )
 }
 
+internal data class PrivacyProposalDraftState(
+    var selectedType: String = "Co-founder",
+    var selectedInnovationId: String? = null,
+    var shareScope: ShareIdeaScope = ShareIdeaScope.NONE,
+    var customProblemSummary: String = "",
+    var amount: String = "",
+    var message: String = "",
+    var contactInfo: String = ""
+)
+
+internal object PrivacyProposalDraftStore {
+    private val drafts = mutableMapOf<String, PrivacyProposalDraftState>()
+
+    fun getOrCreate(key: String, defaultInnovationId: String?): PrivacyProposalDraftState {
+        return drafts.getOrPut(key) {
+            PrivacyProposalDraftState(selectedInnovationId = defaultInnovationId)
+        }
+    }
+
+    fun clear(key: String) {
+        drafts.remove(key)
+    }
+
+    fun clearAll() {
+        drafts.clear()
+    }
+}
+
+fun clearPrivacyProposalDraft(targetTalentId: String, preselectedInnovationId: String? = null) {
+    PrivacyProposalDraftStore.clear("privacy_${targetTalentId}_${preselectedInnovationId.orEmpty()}")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrivacyProposalDialog(
@@ -279,6 +311,8 @@ fun PrivacyProposalDialog(
     availableInnovations: List<BackendInnovation>,
     preselectedInnovation: BackendInnovation? = null,
     isBusy: Boolean,
+    errorMessage: String? = null,
+    onClearError: () -> Unit = {},
     onSend: (
         innovation: BackendInnovation?,
         proposalType: String,
@@ -292,19 +326,57 @@ fun PrivacyProposalDialog(
 ) {
     val haptics = LocalHapticFeedbackManager.current
     val proposalTypes = ExactCategories.proposalTypes + listOf("Co-founder", "Engineering")
+    val draftKey = remember(targetTalent.id, preselectedInnovation?.id) {
+        "privacy_${targetTalent.id}_${preselectedInnovation?.id.orEmpty()}"
+    }
+    val persisted = remember(draftKey) {
+        PrivacyProposalDraftStore.getOrCreate(
+            key = draftKey,
+            defaultInnovationId = (preselectedInnovation ?: availableInnovations.firstOrNull())?.id
+        )
+    }
+
     var typeExpanded by remember { mutableStateOf(false) }
     var innExpanded by remember { mutableStateOf(false) }
 
-    var selectedType by remember { mutableStateOf("Co-founder") }
-    var selectedInnovation by remember { mutableStateOf(preselectedInnovation ?: availableInnovations.firstOrNull()) }
-    var shareScope by remember { mutableStateOf(ShareIdeaScope.NONE) }
-    var customProblemSummary by remember { mutableStateOf("") }
-    var amount by remember { mutableStateOf("") }
-    var message by remember { mutableStateOf("") }
-    var contactInfo by remember { mutableStateOf("") }
+    var selectedType by androidx.compose.runtime.saveable.rememberSaveable(draftKey) { mutableStateOf(persisted.selectedType) }
+    var selectedInnovationId by androidx.compose.runtime.saveable.rememberSaveable(draftKey) { mutableStateOf(persisted.selectedInnovationId) }
+    var shareScopeName by androidx.compose.runtime.saveable.rememberSaveable(draftKey) { mutableStateOf(persisted.shareScope.name) }
+    var customProblemSummary by androidx.compose.runtime.saveable.rememberSaveable(draftKey) { mutableStateOf(persisted.customProblemSummary) }
+    var amount by androidx.compose.runtime.saveable.rememberSaveable(draftKey) { mutableStateOf(persisted.amount) }
+    var message by androidx.compose.runtime.saveable.rememberSaveable(draftKey) { mutableStateOf(persisted.message) }
+    var contactInfo by androidx.compose.runtime.saveable.rememberSaveable(draftKey) { mutableStateOf(persisted.contactInfo) }
+    var showValidation by androidx.compose.runtime.saveable.rememberSaveable(draftKey) { mutableStateOf(false) }
+
+    val shareScope = remember(shareScopeName) {
+        ShareIdeaScope.entries.firstOrNull { it.name == shareScopeName } ?: ShareIdeaScope.NONE
+    }
+    val selectedInnovation = remember(selectedInnovationId, availableInnovations, preselectedInnovation) {
+        availableInnovations.firstOrNull { it.id == selectedInnovationId }
+            ?: preselectedInnovation?.takeIf { it.id == selectedInnovationId }
+    }
+
+    fun syncDraft() {
+        persisted.selectedType = selectedType
+        persisted.selectedInnovationId = selectedInnovationId
+        persisted.shareScope = shareScope
+        persisted.customProblemSummary = customProblemSummary
+        persisted.amount = amount
+        persisted.message = message
+        persisted.contactInfo = contactInfo
+    }
+
+    androidx.compose.runtime.DisposableEffect(draftKey) {
+        onDispose { syncDraft() }
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (!isBusy) {
+                syncDraft()
+                onDismiss()
+            }
+        },
         title = { Text("Connect with ${targetTalent.name}") },
         text = {
             Column(
@@ -338,6 +410,7 @@ fun PrivacyProposalDialog(
                                 text = { Text(type) },
                                 onClick = {
                                     selectedType = type
+                                    persisted.selectedType = type
                                     typeExpanded = false
                                 }
                             )
@@ -366,7 +439,8 @@ fun PrivacyProposalDialog(
                                 DropdownMenuItem(
                                     text = { Text(item.title) },
                                     onClick = {
-                                        selectedInnovation = item
+                                        selectedInnovationId = item.id
+                                        persisted.selectedInnovationId = item.id
                                         innExpanded = false
                                     }
                                 )
@@ -401,7 +475,8 @@ fun PrivacyProposalDialog(
                                     enabled = enabledForInn,
                                     onClick = {
                                         haptics.tap()
-                                        shareScope = scopeOption
+                                        shareScopeName = scopeOption.name
+                                        persisted.shareScope = scopeOption
                                     },
                                     modifier = Modifier.testTag("share_scope_${scopeOption.name}")
                                 )
@@ -422,58 +497,108 @@ fun PrivacyProposalDialog(
                 if (shareScope == ShareIdeaScope.PROBLEM_SUMMARY) {
                     OutlinedTextField(
                         value = customProblemSummary,
-                        onValueChange = { customProblemSummary = it },
+                        onValueChange = {
+                            customProblemSummary = it
+                            persisted.customProblemSummary = it
+                        },
                         label = { Text("Problem Summary Only (Optional)") },
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
 
+                val isMsgInvalid = showValidation && message.trim().length < 5
                 OutlinedTextField(
                     value = message,
-                    onValueChange = { message = it },
-                    label = { Text("Introduction / Proposal Note") },
+                    onValueChange = {
+                        message = it
+                        persisted.message = it
+                        onClearError()
+                    },
+                    isError = isMsgInvalid,
+                    label = { Text("Introduction / Proposal Note *") },
+                    supportingText = if (isMsgInvalid || (message.isNotEmpty() && message.trim().length < 5)) {
+                        { Text("Please enter at least 5 characters.") }
+                    } else null,
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth().testTag("privacy_proposal_message")
                 )
                 OutlinedTextField(
                     value = amount,
-                    onValueChange = { amount = it },
+                    onValueChange = {
+                        amount = it
+                        persisted.amount = it
+                        onClearError()
+                    },
                     label = { Text("Terms / Grant / Equity (Optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = contactInfo,
-                    onValueChange = { contactInfo = it },
+                    onValueChange = {
+                        contactInfo = it
+                        persisted.contactInfo = it
+                        onClearError()
+                    },
                     label = { Text("Preferred Contact (Optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("privacy_proposal_error_banner")
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
+                    if (isBusy) return@Button
+                    onClearError()
+                    if (message.trim().length < 5) {
+                        showValidation = true
+                        haptics.reject()
+                        return@Button
+                    }
+                    showValidation = false
+                    syncDraft()
                     haptics.success()
                     onSend(
                         selectedInnovation,
                         selectedType,
-                        amount,
-                        message,
-                        contactInfo,
+                        amount.trim(),
+                        message.trim(),
+                        contactInfo.trim(),
                         shareScope,
-                        customProblemSummary
+                        customProblemSummary.trim()
                     )
                 },
-                enabled = !isBusy && message.trim().length >= 5,
+                enabled = !isBusy,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("privacy_proposal_submit")
             ) {
-                Text("Confirm & Send")
+                Text(if (isBusy) "Sending..." else "Confirm & Send")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+            TextButton(
+                onClick = {
+                    syncDraft()
+                    onDismiss()
+                },
+                enabled = !isBusy,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text("Cancel")
             }
         }

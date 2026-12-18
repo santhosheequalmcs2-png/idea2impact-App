@@ -1051,12 +1051,12 @@ private fun CreateTaskDialog(
         attachmentName: String?
     ) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var priority by remember { mutableStateOf(TaskPriority.MEDIUM) }
-    var assigneeUid by remember { mutableStateOf<String?>(project.memberUids.firstOrNull()) }
-    var dueDaysOffset by remember { mutableStateOf<Int?>(7) }
-    var attachmentName by remember { mutableStateOf("") }
+    var title by androidx.compose.runtime.saveable.rememberSaveable(project.id) { mutableStateOf("") }
+    var description by androidx.compose.runtime.saveable.rememberSaveable(project.id) { mutableStateOf("") }
+    var priority by remember(project.id) { mutableStateOf(TaskPriority.MEDIUM) }
+    var assigneeUid by androidx.compose.runtime.saveable.rememberSaveable(project.id) { mutableStateOf<String?>(project.memberUids.firstOrNull()) }
+    var dueDaysOffset by androidx.compose.runtime.saveable.rememberSaveable(project.id) { mutableStateOf<Int?>(7) }
+    var attachmentName by androidx.compose.runtime.saveable.rememberSaveable(project.id) { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1148,7 +1148,7 @@ private fun TaskCommentsSheet(
     onSendComment: (String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var commentDraft by remember { mutableStateOf("") }
+    var commentDraft by androidx.compose.runtime.saveable.rememberSaveable(task.id) { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1259,9 +1259,9 @@ private fun AddProjectLinkDialog(
     onDismiss: () -> Unit,
     onAdd: (name: String, url: String, notes: String?) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
+    var name by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var url by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var notes by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Share Private Reference", fontWeight = FontWeight.Bold) },
@@ -1303,9 +1303,17 @@ private fun InviteProjectMemberDialog(
                 it.id !in existingMemberUids
         }
     }
-    var selected by remember { mutableStateOf(candidates.firstOrNull()) }
-    var role by remember { mutableStateOf("Co-Founder") }
-    var note by remember { mutableStateOf("Join our IDEA2IMPACT collaboration workspace!") }
+    var searchQuery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var selectedId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(candidates.firstOrNull()?.id) }
+    var role by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("Co-Founder") }
+    var note by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("Join our IDEA2IMPACT collaboration workspace!") }
+
+    val filteredCandidates = remember(candidates, searchQuery) {
+        com.example.ui.components.filterInvitableCollaborators(candidates, searchQuery)
+    }
+    val selected = remember(candidates, selectedId) {
+        candidates.firstOrNull { it.id == selectedId }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1319,16 +1327,35 @@ private fun InviteProjectMemberDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(candidates, key = { it.id }) { c ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (selected?.id == c.id) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                modifier = Modifier.fillMaxWidth().clickable { selected = c }
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(c.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text(c.role, style = MaterialTheme.typography.labelSmall)
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = { Text("Search collaborators") },
+                        placeholder = { Text("Name, role, skill, or location") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("workspace_invite_search_input")
+                    )
+                    if (filteredCandidates.isEmpty()) {
+                        Text(
+                            "No collaborators match \"${searchQuery.trim()}\".",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("workspace_invite_search_empty")
+                        )
+                    } else {
+                        LazyColumn(modifier = Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(filteredCandidates, key = { it.id }) { c ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selectedId == c.id) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    modifier = Modifier.fillMaxWidth().clickable { selectedId = c.id }
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text(c.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text("${c.role} · ${c.location}", style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
                             }
                         }

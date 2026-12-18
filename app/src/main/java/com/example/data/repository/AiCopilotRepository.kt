@@ -121,8 +121,8 @@ class AiCopilotRepository(private val appContext: Context? = null) {
         )
     )
 
-    private val structuredPrimaryRequestOptions = RequestOptions(30_000L)
-    private val structuredFallbackRequestOptions = RequestOptions(45_000L)
+    private val structuredPrimaryRequestOptions = RequestOptions(90_000L)
+    private val structuredFallbackRequestOptions = RequestOptions(90_000L)
 
     private val onePagerModel by lazy {
         Firebase.ai.generativeModel(
@@ -176,12 +176,12 @@ class AiCopilotRepository(private val appContext: Context? = null) {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = pitchDeckSchema
-                maxOutputTokens = 1400
+                maxOutputTokens = 1200
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.LOW
                 }
             },
-            requestOptions = structuredPrimaryRequestOptions
+            requestOptions = structuredFallbackRequestOptions
         )
     }
 
@@ -191,9 +191,9 @@ class AiCopilotRepository(private val appContext: Context? = null) {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = pitchDeckSchema
-                maxOutputTokens = 1400
+                maxOutputTokens = 1100
             },
-            requestOptions = structuredFallbackRequestOptions
+            requestOptions = structuredPrimaryRequestOptions
         )
     }
 
@@ -209,6 +209,18 @@ class AiCopilotRepository(private val appContext: Context? = null) {
                 statusLabel = "device_offline",
                 abortCategory = AiFailureCategory.NETWORK_OFFLINE,
                 detail = "Device reports no active internet connection."
+            )
+        }
+        if (!initStatus.initialized) {
+            Log.w(
+                TAG,
+                "App Check provider is not initialized [build=${initStatus.buildType}, project=${initStatus.projectId}, source=${initStatus.tokenSource}]"
+            )
+            return AppCheckProbeOutcome(
+                statusLabel = "unconfigured:${initStatus.tokenSource}",
+                abortCategory = AiFailureCategory.APP_CHECK_OR_AUTH,
+                detail = initStatus.errorMessage
+                    ?: "Firebase App Check is not configured (${initStatus.tokenSource})."
             )
         }
 
@@ -372,27 +384,10 @@ class AiCopilotRepository(private val appContext: Context? = null) {
         val preflight = preflightCheck?.invoke() ?: AppCheckProbeOutcome(statusLabel = appCheckProbe())
         val appCheckStatus = preflight.statusLabel
 
-        val shouldAbortPreflight = preflight.abortCategory in setOf(
-            AiFailureCategory.NETWORK_OFFLINE,
-            AiFailureCategory.NETWORK_BLOCKED
-        )
-        if (shouldAbortPreflight) {
-            val primaryRoute = if (useFastModel) "fast_flash_lite" else "deep_flash"
-            val primaryModel = if (useFastModel) FAST_MODEL_NAME else DEEP_MODEL_NAME
-            throw AiCopilotDiagnosticException(
-                route = primaryRoute,
-                modelName = primaryModel,
-                phase = "network_preflight",
-                elapsedMs = 0L,
-                chunkCount = 0,
-                appCheckStatus = appCheckStatus,
-                cause = preflight.cause ?: IllegalStateException(preflight.detail.ifBlank { appCheckStatus }),
-                category = preflight.abortCategory!!
-            )
-        } else if (preflight.abortCategory == AiFailureCategory.APP_CHECK_OR_AUTH) {
+        if (preflight.abortCategory != null) {
             logger(
                 "W",
-                "App Check preflight reported non-blocking issue ($appCheckStatus); proceeding to Firebase AI direct request.",
+                "Preflight reported non-blocking warning ($appCheckStatus, category=${preflight.abortCategory}); proceeding directly to Firebase AI streaming API.",
                 preflight.cause
             )
         }
@@ -612,9 +607,36 @@ class AiCopilotRepository(private val appContext: Context? = null) {
         throw (fallbackErr ?: primaryError)
     }
 
-    suspend fun generateBackendPitchDeck(innovation: BackendInnovation): PitchDeckResult {
+    private suspend fun streamPitchDeckJson(
+        model: com.google.firebase.ai.GenerativeModel,
+        prompt: String,
+        timeoutMs: Long,
+        onSlideProgress: (Int) -> Unit
+    ): String {
+        val buffer = StringBuilder()
+        var lastReportedSlides = 0
+        withTimeout(timeoutMs) {
+            model.generateContentStream(prompt).collect { chunk ->
+                val text = chunk.text
+                if (!text.isNullOrEmpty()) {
+                    buffer.append(text)
+                    val detected = detectPitchSlideProgressCount(buffer.toString())
+                    if (detected > lastReportedSlides) {
+                        lastReportedSlides = detected
+                        onSlideProgress(detected)
+                    }
+                }
+            }
+        }
+        return buffer.toString()
+    }
+
+    suspend fun generateBackendPitchDeck(
+        innovation: BackendInnovation,
+        onProgress: (String) -> Unit = {}
+    ): PitchDeckResult {
         val prompt = """
-            Generate a crisp 5-slide institutional investor pitch deck for this innovation:
+            Generate a crisp 5-slide institutional investor pitch deck for this innovation. Keep each bullet concise (max 18 words) and grounded in the details below without inventing verified traction:
             Title: ${innovation.title}
             Category: ${innovation.category}
             Stage: ${innovation.stage}
@@ -622,8 +644,8 @@ class AiCopilotRepository(private val appContext: Context? = null) {
             Funding Target: $${innovation.fundingGoal.toInt()}
             Target Valuation: $${innovation.valuation.toInt()}
             NDA Required: ${innovation.ndaRequired}
-            Description: ${innovation.description}
-            
+            Description: ${innovation.description.take(900)}
+
             Slide 1: Vision & Problem
             Slide 2: Technical Breakthrough & Architecture
             Slide 3: Market Opportunity & Unit Economics
@@ -632,33 +654,45 @@ class AiCopilotRepository(private val appContext: Context? = null) {
         """.trimIndent()
 
         return try {
-        val preflight = probeAppCheckStatus()
-        val appCheckStatus = preflight.statusLabel
-        if (preflight.abortCategory in setOf(AiFailureCategory.NETWORK_OFFLINE, AiFailureCategory.NETWORK_BLOCKED)) {
-            throw AiCopilotDiagnosticException(
-                route = "deep_flash",
-                modelName = DEEP_MODEL_NAME,
-                phase = "network_preflight",
-                elapsedMs = 0L,
-                chunkCount = 0,
-                appCheckStatus = appCheckStatus,
-                cause = preflight.cause ?: IllegalStateException(preflight.detail.ifBlank { appCheckStatus }),
-                category = preflight.abortCategory!!
-            )
-        } else if (preflight.abortCategory == AiFailureCategory.APP_CHECK_OR_AUTH) {
-            Log.w(TAG, "App Check preflight non-blocking for pitch deck ($appCheckStatus); attempting Firebase AI directly.")
-        }
-            Log.d(TAG, "Generating pitch deck [primary=$DEEP_MODEL_NAME, fallback=$FAST_MODEL_NAME, appCheck=$appCheckStatus]")
-            val response = try {
-                withTimeout(22_000L) {
-                    pitchDeckModel.generateContent(prompt)
+            onProgress("Checking AI connection...")
+            val preflight = probeAppCheckStatus()
+            val appCheckStatus = preflight.statusLabel
+            if (preflight.abortCategory != null) {
+                Log.w(
+                    TAG,
+                    "Preflight reported non-blocking warning for pitch deck ($appCheckStatus, category=${preflight.abortCategory}); proceeding directly to Firebase AI streaming API.",
+                    preflight.cause
+                )
+            }
+
+            onProgress("Connecting to AI Sana for 5-slide investor deck...")
+            Log.d(TAG, "Generating pitch deck via streaming [primary=$FAST_MODEL_NAME, fallback=$DEEP_MODEL_NAME, appCheck=$appCheckStatus]")
+
+            val slideProgressCallback: (Int) -> Unit = { count ->
+                onProgress("Drafting slide $count of 5...")
+            }
+
+            val rawJson = try {
+                val primaryRaw = streamPitchDeckJson(
+                    model = fastPitchDeckModel,
+                    prompt = prompt,
+                    timeoutMs = 50_000L,
+                    onSlideProgress = slideProgressCallback
+                )
+                if (primaryRaw.isBlank()) {
+                    throw IllegalStateException("Primary pitch deck stream returned empty content.")
                 }
+                primaryRaw
             } catch (primaryErr: CancellationException) {
                 if (primaryErr !is TimeoutCancellationException) throw primaryErr
-                Log.w(TAG, "Primary pitch deck model timed out; falling back to $FAST_MODEL_NAME", primaryErr)
-                withTimeout(45_000L) {
-                    fastPitchDeckModel.generateContent(prompt)
-                }
+                Log.w(TAG, "Primary fast pitch deck stream timed out; falling back to $DEEP_MODEL_NAME", primaryErr)
+                onProgress("Taking longer than usual — switching to backup AI model...")
+                streamPitchDeckJson(
+                    model = pitchDeckModel,
+                    prompt = prompt,
+                    timeoutMs = 65_000L,
+                    onSlideProgress = slideProgressCallback
+                )
             } catch (primaryErr: Exception) {
                 val category = SanaPromptEngine.classifyAiError(primaryErr)
                 val msgLower = primaryErr.message.orEmpty().lowercase()
@@ -666,43 +700,42 @@ class AiCopilotRepository(private val appContext: Context? = null) {
                     AiFailureCategory.TIMEOUT,
                     AiFailureCategory.PROVIDER_OVERLOAD,
                     AiFailureCategory.QUOTA_OR_RATE_LIMIT,
-                    AiFailureCategory.MODEL_UNAVAILABLE
-                ) || msgLower.contains("allotted time") || msgLower.contains("timeout") || msgLower.contains("deadline")
+                    AiFailureCategory.MODEL_UNAVAILABLE,
+                    AiFailureCategory.EMPTY_RESPONSE,
+                    AiFailureCategory.STREAMING_INTERRUPTION
+                ) || msgLower.contains("allotted time") || msgLower.contains("timeout") || msgLower.contains("deadline") || msgLower.contains("empty")
                 if (!shouldFallback) throw primaryErr
-                Log.w(TAG, "Primary pitch deck model failed ($category); falling back to $FAST_MODEL_NAME", primaryErr)
-                withTimeout(45_000L) {
-                    fastPitchDeckModel.generateContent(prompt)
-                }
-            }
-            val jsonText = response.text ?: throw IllegalStateException("Empty structured response from AI Sana.")
-            val root = JSONObject(jsonText)
-            val slidesArray = root.getJSONArray("slides")
-            val slides = (0 until slidesArray.length()).map { idx ->
-                val obj = slidesArray.getJSONObject(idx)
-                val bulletsArr = obj.optJSONArray("bullets")
-                val bullets = if (bulletsArr != null) {
-                    (0 until bulletsArr.length()).map { bulletsArr.getString(it) }
-                } else emptyList()
-                PitchSlide(
-                    slideNumber = obj.optInt("slideNumber", idx + 1),
-                    title = obj.getString("title"),
-                    subtitle = obj.optString("subtitle", ""),
-                    bullets = bullets
+                Log.w(TAG, "Primary fast pitch deck model failed ($category); falling back to $DEEP_MODEL_NAME", primaryErr)
+                onProgress("Primary model busy — retrying with backup AI model...")
+                streamPitchDeckJson(
+                    model = pitchDeckModel,
+                    prompt = prompt,
+                    timeoutMs = 65_000L,
+                    onSlideProgress = slideProgressCallback
                 )
-            }.take(5)
-
-            if (slides.isEmpty()) {
-                throw IllegalStateException("AI Sana returned 0 pitch deck slides.")
             }
-            PitchDeckResult(innovationTitle = innovation.title, slides = slides)
+
+            onProgress("Formatting 5 investor slides...")
+            parsePitchDeckJson(rawText = rawJson, innovationTitle = innovation.title)
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Pitch deck generation timed out on both $DEEP_MODEL_NAME and $FAST_MODEL_NAME", e)
-            throw IllegalStateException("Pitch deck generation timed out. Please check your connection and tap Retry.", e)
+            Log.e(TAG, "Pitch deck generation timed out on both $FAST_MODEL_NAME and $DEEP_MODEL_NAME", e)
+            throw IllegalStateException(
+                "Pitch deck generation timed out because the AI service took too long to respond. Check your internet connection and tap Retry.",
+                e
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to generate structured pitch deck", e)
-            throw e
+            val msgLower = e.message.orEmpty().lowercase()
+            if (SanaPromptEngine.isTimeoutException(e) || msgLower.contains("allotted time") || msgLower.contains("deadline")) {
+                throw IllegalStateException(
+                    "Pitch deck generation timed out before all 5 slides completed. Check your connection and tap Retry.",
+                    e
+                )
+            }
+            val friendly = SanaPromptEngine.diagnoseAiError(e, "AI Pitch Deck")
+            throw IllegalStateException(friendly, e)
         }
     }
 
@@ -856,3 +889,58 @@ class AiCopilotRepository(private val appContext: Context? = null) {
     }
 }
 
+private val SLIDE_NUMBER_REGEX = Regex("\"slideNumber\"\\s*:\\s*\\d+")
+private val SLIDE_TITLE_REGEX = Regex("\"title\"\\s*:\\s*\"")
+
+internal fun detectPitchSlideProgressCount(partialJson: String): Int {
+    if (partialJson.isBlank()) return 0
+    val byNumber = SLIDE_NUMBER_REGEX.findAll(partialJson).count()
+    val byTitle = SLIDE_TITLE_REGEX.findAll(partialJson).count()
+    return maxOf(byNumber, byTitle).coerceIn(0, 5)
+}
+
+internal fun parsePitchDeckJson(rawText: String, innovationTitle: String): PitchDeckResult {
+    val trimmed = rawText.trim()
+        .removePrefix("```json")
+        .removePrefix("```")
+        .removeSuffix("```")
+        .trim()
+    val jsonStart = trimmed.indexOf('{')
+    val jsonEnd = trimmed.lastIndexOf('}')
+    if (jsonStart < 0 || jsonEnd <= jsonStart) {
+        throw IllegalStateException("AI Sana returned an incomplete pitch deck response. Please tap Retry.")
+    }
+    val jsonSlice = trimmed.substring(jsonStart, jsonEnd + 1)
+    val parsedElement = kotlinx.serialization.json.Json { isLenient = true; ignoreUnknownKeys = true }
+        .parseToJsonElement(jsonSlice)
+    val root = parsedElement as? kotlinx.serialization.json.JsonObject
+        ?: throw IllegalStateException("AI Sana returned an unreadable pitch deck response. Please tap Retry.")
+    val slidesArray = root["slides"] as? kotlinx.serialization.json.JsonArray
+        ?: throw IllegalStateException("AI Sana pitch deck response was missing slides. Please tap Retry.")
+
+    val slides = slidesArray.mapIndexedNotNull { idx, elem ->
+        val obj = elem as? kotlinx.serialization.json.JsonObject ?: return@mapIndexedNotNull null
+        val title = (obj["title"] as? kotlinx.serialization.json.JsonPrimitive)
+            ?.content?.trim()?.ifBlank { "Slide ${idx + 1}" } ?: "Slide ${idx + 1}"
+        val subtitle = (obj["subtitle"] as? kotlinx.serialization.json.JsonPrimitive)
+            ?.content?.trim().orEmpty()
+        val slideNum = (obj["slideNumber"] as? kotlinx.serialization.json.JsonPrimitive)
+            ?.content?.toIntOrNull() ?: (idx + 1)
+        val bulletsArr = obj["bullets"] as? kotlinx.serialization.json.JsonArray
+        val bullets = bulletsArr?.mapNotNull { bulletEl ->
+            (bulletEl as? kotlinx.serialization.json.JsonPrimitive)
+                ?.content?.trim()?.takeIf { it.isNotBlank() }
+        }.orEmpty()
+        PitchSlide(
+            slideNumber = slideNum,
+            title = title,
+            subtitle = subtitle,
+            bullets = if (bullets.isEmpty() && subtitle.isNotBlank()) listOf(subtitle) else bullets
+        )
+    }.take(5)
+
+    if (slides.isEmpty()) {
+        throw IllegalStateException("AI Sana returned 0 pitch deck slides. Please tap Retry.")
+    }
+    return PitchDeckResult(innovationTitle = innovationTitle, slides = slides)
+}

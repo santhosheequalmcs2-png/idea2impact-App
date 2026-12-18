@@ -8,7 +8,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Verified
@@ -39,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,11 +49,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.analytics.LocalAnalyticsTracker
 import com.example.data.model.BackendInnovation
@@ -62,6 +64,11 @@ import com.example.util.LocalHapticFeedbackManager
 import com.example.util.StartupSoundPlayer
 import java.text.NumberFormat
 import java.util.Locale
+
+private val usdCurrencyFormatter: ThreadLocal<NumberFormat> = object : ThreadLocal<NumberFormat>() {
+    override fun initialValue(): NumberFormat =
+        NumberFormat.getCurrencyInstance(Locale.US).apply { maximumFractionDigits = 0 }
+}
 
 fun shareInnovationSheet(
     context: Context,
@@ -103,6 +110,7 @@ fun BackendInnovationCard(
     onToggleBookmark: () -> Unit,
     modifier: Modifier = Modifier,
     analyticsSource: String = "marketplace_card",
+    enableSharedTransition: Boolean = false,
     onShare: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -118,6 +126,26 @@ fun BackendInnovationCard(
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "bookmark_scale"
     )
+
+    val thumbnailRequest = remember(innovation.imageUrl, context) {
+        val imageData: Any = innovation.imageUrl?.takeIf { it.isNotBlank() } ?: R.drawable.img_hero_innovation
+        ImageRequest.Builder(context)
+            .data(imageData)
+            .size(640, 360)
+            .crossfade(true)
+            .build()
+    }
+    val avatarRequest = remember(innovation.authorAvatar, context) {
+        innovation.authorAvatar?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(96, 96)
+                .crossfade(true)
+                .build()
+        }
+    }
+    val formattedFundingGoal = remember(innovation.fundingGoal) { formatCurrency(innovation.fundingGoal) }
+    val formattedValuation = remember(innovation.valuation) { formatCurrency(innovation.valuation) }
 
     Surface(
         onClick = {
@@ -135,30 +163,33 @@ fun BackendInnovationCard(
     ) {
         Column {
             // High-res product thumbnail with Category & Stage badges
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(172.dp)
-                    .sharedInnovationElement("innovation_image_${innovation.id}")
-                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
-            ) {
-                if (!innovation.imageUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = innovation.imageUrl,
-                        contentDescription = innovation.title,
-                        contentScale = ContentScale.Crop,
-                        placeholder = painterResource(id = R.drawable.img_hero_innovation),
-                        error = painterResource(id = R.drawable.img_hero_innovation),
-                        modifier = Modifier.fillMaxSize()
+            val imageBoxModifier = Modifier
+                .fillMaxWidth()
+                .height(172.dp)
+                .then(
+                    if (enableSharedTransition) {
+                        Modifier.sharedInnovationElement("innovation_image_${innovation.id}")
+                    } else {
+                        Modifier
+                    }
+                )
+                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.surfaceVariant,
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                        )
                     )
-                } else {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_hero_innovation),
-                        contentDescription = innovation.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                )
+
+            Box(modifier = imageBoxModifier) {
+                AsyncImage(
+                    model = thumbnailRequest,
+                    contentDescription = innovation.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
 
                 Box(
                     modifier = Modifier
@@ -183,7 +214,11 @@ fun BackendInnovationCard(
                         color = Color(0xCC080B14),
                         shape = RoundedCornerShape(8.dp),
                         border = BorderStroke(1.dp, Color(0x44FFFFFF)),
-                        modifier = Modifier.sharedInnovationElement("innovation_category_${innovation.id}")
+                        modifier = if (enableSharedTransition) {
+                            Modifier.sharedInnovationElement("innovation_category_${innovation.id}")
+                        } else {
+                            Modifier
+                        }
                     ) {
                         Text(
                             text = innovation.category,
@@ -196,7 +231,11 @@ fun BackendInnovationCard(
                     Surface(
                         color = EmeraldSuccess,
                         shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.sharedInnovationElement("innovation_stage_${innovation.id}")
+                        modifier = if (enableSharedTransition) {
+                            Modifier.sharedInnovationElement("innovation_stage_${innovation.id}")
+                        } else {
+                            Modifier
+                        }
                     ) {
                         Text(
                             text = innovation.stage,
@@ -205,6 +244,37 @@ fun BackendInnovationCard(
                             color = Color.White,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
+                    }
+                }
+
+                if (innovation.isBookmarked) {
+                    Surface(
+                        color = Color(0xD9080B14),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(10.dp)
+                            .testTag("saved_offline_badge_${innovation.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudDone,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.marketplace_saved_offline_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFEDF2FF),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
@@ -218,7 +288,11 @@ fun BackendInnovationCard(
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.sharedInnovationBounds("innovation_title_${innovation.id}")
+                    modifier = if (enableSharedTransition) {
+                        Modifier.sharedInnovationBounds("innovation_title_${innovation.id}")
+                    } else {
+                        Modifier
+                    }
                 )
 
                 Text(
@@ -246,7 +320,7 @@ fun BackendInnovationCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = formatCurrency(innovation.fundingGoal),
+                                text = formattedFundingGoal,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
@@ -265,7 +339,7 @@ fun BackendInnovationCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = formatCurrency(innovation.valuation),
+                                text = formattedValuation,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -285,9 +359,9 @@ fun BackendInnovationCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        if (!innovation.authorAvatar.isNullOrBlank()) {
+                        if (avatarRequest != null) {
                             AsyncImage(
-                                model = innovation.authorAvatar,
+                                model = avatarRequest,
                                 contentDescription = innovation.authorName,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.size(30.dp).clip(CircleShape)
@@ -377,14 +451,50 @@ fun BackendInnovationCard(
                                 haptics.toggle(!innovation.isBookmarked)
                                 onToggleBookmark()
                             },
-                            modifier = Modifier.size(48.dp).testTag("bookmark_button_${innovation.id}")
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("bookmark_button_${innovation.id}")
                         ) {
-                            Icon(
-                                imageVector = if (innovation.isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                contentDescription = "Bookmark ${innovation.title}",
-                                tint = if (innovation.isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp).scale(bookmarkScale)
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = if (innovation.isBookmarked) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    Color.Transparent
+                                },
+                                border = if (innovation.isBookmarked) {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (innovation.isBookmarked) {
+                                            Icons.Filled.Bookmark
+                                        } else {
+                                            Icons.Outlined.BookmarkBorder
+                                        },
+                                        contentDescription = stringResource(
+                                            if (innovation.isBookmarked) {
+                                                R.string.marketplace_bookmark_remove
+                                            } else {
+                                                R.string.marketplace_bookmark_add
+                                            },
+                                            innovation.title
+                                        ),
+                                        tint = if (innovation.isBookmarked) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier
+                                            .size(19.dp)
+                                            .scale(bookmarkScale)
+                                    )
+                                }
+                            }
                         }
 
                         IconButton(
@@ -417,6 +527,7 @@ fun BackendInnovationCard(
 
 fun formatCurrency(amount: Double): String {
     if (amount <= 0.0) return "Stealth / TBD"
-    val formatter = NumberFormat.getCurrencyInstance(Locale.US).apply { maximumFractionDigits = 0 }
+    val formatter = usdCurrencyFormatter.get()
+        ?: NumberFormat.getCurrencyInstance(Locale.US).apply { maximumFractionDigits = 0 }
     return formatter.format(amount)
 }

@@ -282,7 +282,7 @@ class CollaborationRepository(
                     uid to mapOf(
                         "name" to myName.ifBlank { "Innovator" }.take(120),
                         "role" to myRole.ifBlank { "Lead Owner" }.take(60),
-                        "avatarUrl" to myAvatar?.take(1000)
+                        "avatarUrl" to myAvatar?.takeIf { it.length <= 1000 }
                     ).filterValues { it != null }
                 ),
                 contextType = ConversationContextType.COLLABORATION.name,
@@ -300,7 +300,7 @@ class CollaborationRepository(
                 senderId = uid,
                 senderName = myName.ifBlank { "Innovator" },
                 senderRole = myRole,
-                senderAvatar = myAvatar,
+                senderAvatar = myAvatar?.takeIf { it.length <= 1000 },
                 memberUids = listOf(uid),
                 messageType = MessageType.COLLABORATION_INVITE.name,
                 body = "Welcome to ${project.title}! Timeline: ${project.proposedTimeline}.",
@@ -450,7 +450,7 @@ class CollaborationRepository(
                     val summaryMap = mapOf(
                         "name" to myName.ifBlank { "Collaborator" }.take(120),
                         "role" to invitation.proposedRole.ifBlank { "Collaborator" }.take(60),
-                        "avatarUrl" to myAvatar?.take(1000)
+                        "avatarUrl" to myAvatar?.takeIf { it.length <= 1000 }
                     ).filterValues { it != null }
                     batch.update(
                         convRef,

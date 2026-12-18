@@ -54,7 +54,7 @@ service cloud.firestore {
              (!('bio' in data) || data.bio == null || isBoundedString(data.bio, 0, 2000)) &&
              (!('skills' in data) || isValidStringList(data.skills, 25)) &&
              (!('location' in data) || data.location == null || isBoundedString(data.location, 0, 120)) &&
-             (!('avatarUrl' in data) || data.avatarUrl == null || isBoundedString(data.avatarUrl, 0, 1000)) &&
+             (!('avatarUrl' in data) || data.avatarUrl == null || isBoundedString(data.avatarUrl, 0, 65536)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -113,7 +113,10 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'creatorId', 'authorName', 'authorHeadline', 'authorAvatar',
-               'title', 'description', 'category', 'price', 'visibility',
+               'title', 'description', 'shortDescription', 'problemStatement',
+               'solutionDescription', 'innovationDetails', 'targetUsers', 'supportingInfo',
+               'marketUseCase', 'potentialApplications', 'collaborationRequirements',
+               'category', 'price', 'valuation', 'visibility',
                'licensing', 'funding', 'ownershipConfirmed', 'imageUrl',
                'likeCount', 'commentCount', 'stageIndex', 'isShowcaseSeed', 'createdAt', 'updatedAt'
              ]) &&
@@ -123,9 +126,19 @@ service cloud.firestore {
              (!('authorAvatar' in data) || data.authorAvatar == null || isBoundedString(data.authorAvatar, 0, 1000)) &&
              isBoundedString(data.title, 3, 140) &&
              isBoundedString(data.description, 10, 10000) &&
+             (!('shortDescription' in data) || data.shortDescription == null || isBoundedString(data.shortDescription, 0, 500)) &&
+             (!('problemStatement' in data) || data.problemStatement == null || isBoundedString(data.problemStatement, 0, 2000)) &&
+             (!('solutionDescription' in data) || data.solutionDescription == null || isBoundedString(data.solutionDescription, 0, 4000)) &&
+             (!('innovationDetails' in data) || data.innovationDetails == null || isBoundedString(data.innovationDetails, 0, 4000)) &&
+             (!('targetUsers' in data) || data.targetUsers == null || isBoundedString(data.targetUsers, 0, 1000)) &&
+             (!('supportingInfo' in data) || data.supportingInfo == null || isBoundedString(data.supportingInfo, 0, 2000)) &&
+             (!('marketUseCase' in data) || data.marketUseCase == null || isBoundedString(data.marketUseCase, 0, 2000)) &&
+             (!('potentialApplications' in data) || data.potentialApplications == null || isBoundedString(data.potentialApplications, 0, 2000)) &&
+             (!('collaborationRequirements' in data) || data.collaborationRequirements == null || isBoundedString(data.collaborationRequirements, 0, 1500)) &&
              isBoundedString(data.category, 2, 60) &&
              data.price is number && data.price >= 0 && data.price <= 100000000 &&
-             data.visibility in ['PUBLIC', 'PRIVATE'] &&
+             (!('valuation' in data) || data.valuation == null || (data.valuation is number && data.valuation >= 0 && data.valuation <= 10000000000)) &&
+             data.visibility in ['PUBLIC', 'RESTRICTED', 'PRIVATE'] &&
              data.licensing is bool &&
              data.funding is bool &&
              data.ownershipConfirmed is bool &&
@@ -160,7 +173,7 @@ service cloud.firestore {
              isBoundedString(data.bio, 0, 2000) &&
              isValidStringList(data.skills, 25) &&
              isBoundedString(data.location, 0, 120) &&
-             (!('avatarUrl' in data) || data.avatarUrl == null || isBoundedString(data.avatarUrl, 0, 1000)) &&
+             (!('avatarUrl' in data) || data.avatarUrl == null || isBoundedString(data.avatarUrl, 0, 65536)) &&
              data.projectsCount is int && data.projectsCount >= 0 && data.projectsCount <= 1000 &&
              data.isPublic is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -632,7 +645,10 @@ service cloud.firestore {
                        incoming().isShowcaseSeed == existing().isShowcaseSeed && (
                          (existing().creatorId == request.auth.uid &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'title', 'description', 'category', 'price', 'visibility',
+                            'title', 'description', 'shortDescription', 'problemStatement',
+                            'solutionDescription', 'innovationDetails', 'targetUsers', 'supportingInfo',
+                            'marketUseCase', 'potentialApplications', 'collaborationRequirements',
+                            'category', 'price', 'valuation', 'visibility',
                             'licensing', 'funding', 'imageUrl', 'stageIndex',
                             'authorName', 'authorHeadline', 'authorAvatar', 'updatedAt'
                           ])) ||
@@ -698,12 +714,9 @@ service cloud.firestore {
                        isValidProposal(incoming()) &&
                        incoming().senderId == request.auth.uid &&
                        incoming().status == 'PENDING' && (
+                         incoming().recipientId != request.auth.uid ||
                          (incoming().innovationId != 'none' &&
-                          (exists(/databases/$(database)/documents/innovations/$(incoming().innovationId)) ||
-                           incoming().recipientId != request.auth.uid)) ||
-                         (incoming().innovationId == 'none' &&
-                          incoming().recipientId != request.auth.uid &&
-                          exists(/databases/$(database)/documents/talents/$(incoming().recipientId)))
+                          exists(/databases/$(database)/documents/innovations/$(incoming().innovationId)))
                        );
       allow update: if isSignedIn() && isValidId(proposalId) &&
                        isValidProposal(incoming()) &&

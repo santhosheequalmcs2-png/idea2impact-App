@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +84,7 @@ fun MatchesScreen(
         contactInfo: String,
         shareScope: ShareIdeaScope,
         customProblemSummary: String,
+        onError: (String) -> Unit,
         onDone: () -> Unit
     ) -> Unit,
     onBack: () -> Unit
@@ -90,17 +92,17 @@ fun MatchesScreen(
     BackHandler { onBack() }
 
     val haptics = LocalHapticFeedbackManager.current
-    var ideaTitle by remember(activeInnovation?.id) {
+    var ideaTitle by rememberSaveable(activeInnovation?.id) {
         mutableStateOf(activeInnovation?.title.orEmpty())
     }
-    var ideaCategory by remember(activeInnovation?.id) {
+    var ideaCategory by rememberSaveable(activeInnovation?.id) {
         mutableStateOf(activeInnovation?.category ?: "Green Tech")
     }
-    var ideaStage by remember(activeInnovation?.id) {
+    var ideaStage by rememberSaveable(activeInnovation?.id) {
         mutableStateOf(activeInnovation?.stage ?: "Prototype")
     }
-    var preferredCity by remember { mutableStateOf("") }
-    var ideaDescription by remember(activeInnovation?.id) {
+    var preferredCity by rememberSaveable(activeInnovation?.id) { mutableStateOf("") }
+    var ideaDescription by rememberSaveable(activeInnovation?.id) {
         mutableStateOf(activeInnovation?.description.orEmpty())
     }
 
@@ -254,6 +256,7 @@ fun MatchesScreen(
         }
     }
 
+    var proposalError by remember(selectedTalentTarget?.id) { mutableStateOf<String?>(null) }
     val connectTarget = selectedTalentTarget
     if (connectTarget != null) {
         PrivacyProposalDialog(
@@ -261,7 +264,10 @@ fun MatchesScreen(
             availableInnovations = availableInnovations,
             preselectedInnovation = activeInnovation,
             isBusy = isBusy,
+            errorMessage = proposalError,
+            onClearError = { proposalError = null },
             onSend = { innovation, type, amount, msg, contact, scope, summary ->
+                proposalError = null
                 onSendCollaborationProposal(
                     connectTarget,
                     innovation,
@@ -270,12 +276,21 @@ fun MatchesScreen(
                     msg,
                     contact,
                     scope,
-                    summary
+                    summary,
+                    { err -> proposalError = err }
                 ) {
+                    proposalError = null
+                    com.example.ui.components.clearPrivacyProposalDraft(
+                        targetTalentId = connectTarget.id,
+                        preselectedInnovationId = activeInnovation?.id
+                    )
                     selectedTalentTarget = null
                 }
             },
-            onDismiss = { selectedTalentTarget = null }
+            onDismiss = {
+                proposalError = null
+                selectedTalentTarget = null
+            }
         )
     }
 }

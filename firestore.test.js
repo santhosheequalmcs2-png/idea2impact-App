@@ -96,6 +96,14 @@ test("UserProfile: owner can create and update; cross-user denied", async () => 
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       headline: "Senior IoT Architect",
+      avatarUrl: "data:image/webp;base64," + "A".repeat(20000),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  // Oversized avatar payload exceeding 65536 chars rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      avatarUrl: "data:image/webp;base64," + "A".repeat(66000),
       updatedAt: serverTimestamp(),
     })
   );
@@ -176,14 +184,38 @@ test("Innovations: public visibility query alignment, private isolation, and lik
 
   await assertSucceeds(aliceDb.collection("innovations").doc("inno_pub").set(validInnovation(ALICE_UID, "PUBLIC")));
   await assertSucceeds(aliceDb.collection("innovations").doc("inno_priv").set(validInnovation(ALICE_UID, "PRIVATE")));
+  await assertSucceeds(
+    aliceDb.collection("innovations").doc("inno_restricted").set({
+      ...validInnovation(ALICE_UID, "RESTRICTED"),
+      shortDescription: "Passive coastal mesh harvesting clean water without grid power.",
+      problemStatement: "Arid coastal communities lack reliable off-grid freshwater.",
+      solutionDescription: "Hydrophilic-hydrophobic biomimetic polymer mesh.",
+      innovationDetails: "Dual-stage gravity condensation trough.",
+      targetUsers: "Coastal villages and disaster relief NGOs",
+      supportingInfo: "Field pilot complete with 15L/day yield.",
+      marketUseCase: "Off-grid municipal & island potable supply",
+      potentialApplications: "Agriculture drip irrigation, island resorts",
+      collaborationRequirements: "Seeking textile weaving manufacturing partner",
+      valuation: 900000,
+    })
+  );
 
   // Aligned queries succeed
   await assertSucceeds(bobDb.collection("innovations").where("visibility", "==", "PUBLIC").get());
   await assertSucceeds(aliceDb.collection("innovations").where("creatorId", "==", ALICE_UID).get());
 
-  // Unfiltered query fails because PRIVATE doc of Alice exists; direct private doc read fails for Bob
+  // Unfiltered query fails because PRIVATE/RESTRICTED doc of Alice exists; direct private/restricted doc read fails for Bob
   await assertFails(bobDb.collection("innovations").get());
   await assertFails(bobDb.collection("innovations").doc("inno_priv").get());
+  await assertFails(bobDb.collection("innovations").doc("inno_restricted").get());
+
+  // Owner Alice can read her RESTRICTED innovation and update its visibility to PUBLIC
+  await assertSucceeds(aliceDb.collection("innovations").doc("inno_restricted").get());
+
+  // Invalid visibility fails
+  await assertFails(
+    aliceDb.collection("innovations").doc("inno_bad_vis").set(validInnovation(ALICE_UID, "UNLISTED"))
+  );
 
   // Bob can increment likeCount by +1 on PUBLIC innovation, but cannot modify title or jump +5
   await assertSucceeds(
@@ -206,10 +238,12 @@ test("Innovations: public visibility query alignment, private isolation, and lik
   );
   await assertFails(bobDb.collection("innovations").doc("inno_pub").delete());
 
-  // Owner Alice can update title
+  // Owner Alice can update title and structured fields
   await assertSucceeds(
     aliceDb.collection("innovations").doc("inno_pub").update({
       title: "AquaMesh v2",
+      visibility: "RESTRICTED",
+      marketUseCase: "Updated municipal pilot scope",
       updatedAt: serverTimestamp(),
     })
   );
@@ -266,6 +300,18 @@ test("Talents: public listing and owner-only mutations", async () => {
     })
   );
 
+  await assertSucceeds(
+    aliceDb.collection("talents").doc(ALICE_UID).update({
+      avatarUrl: "data:image/webp;base64," + "B".repeat(20000),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("talents").doc(ALICE_UID).update({
+      avatarUrl: "data:image/webp;base64," + "B".repeat(66000),
+      updatedAt: serverTimestamp(),
+    })
+  );
   await assertSucceeds(bobDb.collection("talents").where("isPublic", "==", true).get());
   await assertFails(bobDb.collection("talents").doc(ALICE_UID).update({ headline: "Hacked" }));
 });
@@ -317,6 +363,63 @@ test("Proposals: sender creates PENDING, recipient reads and accepts/declines, t
   await assertSucceeds(
     aliceDb.collection("proposals").doc("prop_1").update({
       status: "ACCEPTED",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Showcase / seed innovation proposal (e.g. AquaMesh with Engineering type)
+  await assertSucceeds(
+    bobDb.collection("proposals").doc("prop_seed_listing").set({
+      senderId: BOB_UID,
+      senderName: "Bob Builder",
+      recipientId: "creator_seed_aquamesh",
+      recipientName: "Priya Sharma",
+      innovationId: "seed_aquamesh",
+      innovationTitle: "AquaMesh — Atmospheric Fog & Humidity Water Harvester",
+      proposalType: "Engineering",
+      amount: "58905",
+      message: "Interested in co-developing the harvesting mesh prototype.",
+      contactInfo: "9876554321",
+      sharedIdeaScope: "PROBLEM_SUMMARY",
+      sharedIdeaSummary: "Passive biomimetic mesh capturing 15L of potable water daily.",
+      status: "PENDING",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Direct outreach to a talent with No idea details (innovationId == 'none')
+  await assertSucceeds(
+    bobDb.collection("proposals").doc("prop_direct_talent").set({
+      senderId: BOB_UID,
+      senderName: "Bob Builder",
+      recipientId: "seed_talent_aris_thorne",
+      recipientName: "Dr. Aris Thorne",
+      innovationId: "none",
+      innovationTitle: "Direct Investment Intro",
+      proposalType: "Investment",
+      message: "Would love to connect on decentralized clinical diagnostics.",
+      sharedIdeaScope: "NONE",
+      status: "PENDING",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Self-proposal with no innovation must be denied
+  await assertFails(
+    bobDb.collection("proposals").doc("prop_self_none").set({
+      senderId: BOB_UID,
+      senderName: "Bob Builder",
+      recipientId: BOB_UID,
+      recipientName: "Bob Builder",
+      innovationId: "none",
+      innovationTitle: "Direct Intro",
+      proposalType: "Collaboration",
+      message: "Cannot send a direct proposal to myself.",
+      sharedIdeaScope: "NONE",
+      status: "PENDING",
+      createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     })
   );
@@ -440,7 +543,7 @@ test("Talents visibility & Direct Connection Proposals: private toggle & innovat
   };
   await assertSucceeds(bobDb.collection("proposals").doc("prop_direct").set(directProp));
 
-  // Self-proposal or proposal to nonexistent talent is rejected
+  // Self-proposal or spoofed sender is rejected
   await assertFails(
     bobDb.collection("proposals").doc("prop_self").set({
       ...directProp,
@@ -448,9 +551,18 @@ test("Talents visibility & Direct Connection Proposals: private toggle & innovat
     })
   );
   await assertFails(
-    bobDb.collection("proposals").doc("prop_ghost").set({
+    bobDb.collection("proposals").doc("prop_spoof").set({
       ...directProp,
-      recipientId: "unknown_user_999",
+      senderId: ALICE_UID,
+    })
+  );
+
+  // Direct outreach to curated/backend talent without pre-existing Firestore talent doc succeeds
+  await assertSucceeds(
+    bobDb.collection("proposals").doc("prop_curated_talent").set({
+      ...directProp,
+      recipientId: "seed_talent_aris_thorne",
+      recipientName: "Dr. Aris Thorne",
     })
   );
 });

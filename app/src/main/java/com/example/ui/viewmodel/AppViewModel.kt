@@ -36,6 +36,9 @@ import com.example.data.model.DashboardStats
 import com.example.data.model.DigitalNdaRecord
 import com.example.data.model.EcosystemMatchResult
 import com.example.data.model.ExactCategories
+import com.example.data.model.IdeaSubmissionDraft
+import com.example.data.model.IdeaVisibilityOption
+import com.example.data.model.Innovation
 import com.example.data.model.InvitationStatus
 import com.example.data.model.MessageType
 import com.example.data.model.NotificationAlert
@@ -53,6 +56,8 @@ import com.example.data.model.UserConversationPref
 import com.example.data.model.UserPresence
 import com.example.data.model.UserProfile
 import com.example.data.model.VerifiedOrganization
+import com.example.data.model.validateFullIdeaSubmission
+import com.example.data.preferences.IdeaSubmissionDraftStore
 import com.example.data.preferences.NotificationLocalDataStore
 import com.example.data.preferences.ThemePreferences
 import com.example.data.preferences.TokenManager
@@ -67,6 +72,7 @@ import com.example.data.repository.IdeaRepository
 import com.example.data.repository.MessagingRepository
 import com.example.data.repository.PortfolioRepository
 import com.example.data.repository.SanaPromptEngine
+import com.example.data.repository.SavedMarketplaceRepository
 import com.example.data.repository.StartupWorkbookRepository
 import com.example.data.repository.WorkbookAccessStatus
 import com.example.data.repository.WorkbookSearchResult
@@ -78,6 +84,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -88,12 +95,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -112,9 +121,11 @@ class AppViewModel(
     private val appContext: Context? = null,
     val networkDiagnosticManager: NetworkDiagnosticManager = NetworkDiagnosticManager.getInstance(appContext),
     private val portfolioRepository: PortfolioRepository? = null,
+    private val savedMarketplaceRepository: SavedMarketplaceRepository? = null,
     private val messagingRepository: MessagingRepository? = null,
     private val collaborationRepository: CollaborationRepository? = null,
-    private val startupWorkbookRepository: StartupWorkbookRepository? = appContext?.let { StartupWorkbookRepository(it) }
+    private val startupWorkbookRepository: StartupWorkbookRepository? = appContext?.let { StartupWorkbookRepository(it) },
+    private val ideaDraftStore: IdeaSubmissionDraftStore? = appContext?.let { IdeaSubmissionDraftStore(it) }
 ) : ViewModel() {
 
     val isDarkTheme: StateFlow<Boolean> = themePreferences.isDarkTheme
@@ -163,13 +174,24 @@ class AppViewModel(
     private val _isAuthBusy = MutableStateFlow(false)
     val isAuthBusy: StateFlow<Boolean> = _isAuthBusy.asStateFlow()
 
+    private val _pendingSubmitIdeaAfterAuth = MutableStateFlow(false)
+    val pendingSubmitIdeaAfterAuth: StateFlow<Boolean> = _pendingSubmitIdeaAfterAuth.asStateFlow()
+
+    private val _authModalContextNote = MutableStateFlow<String?>(null)
+    val authModalContextNote: StateFlow<String?> = _authModalContextNote.asStateFlow()
+
+    private val _navigateToSubmitIdeaEvent = MutableStateFlow(false)
+    val navigateToSubmitIdeaEvent: StateFlow<Boolean> = _navigateToSubmitIdeaEvent.asStateFlow()
+
     val categories: StateFlow<List<CategoryItem>> = repository.observeCachedCategories()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ExactCategories.defaultItems)
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     val recentSearches: StateFlow<List<String>> = repository.observeRecentSearches(limit = 10)
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     private val _selectedCategory = MutableStateFlow("All")
@@ -181,8 +203,23 @@ class AppViewModel(
     private val _selectedSort = MutableStateFlow("Featured")
     val selectedSort: StateFlow<String> = _selectedSort.asStateFlow()
 
+    private val _showBookmarkedOnly = MutableStateFlow(false)
+    val showBookmarkedOnly: StateFlow<Boolean> = _showBookmarkedOnly.asStateFlow()
+
+    val savedMarketplaceItems: StateFlow<List<BackendInnovation>> =
+        (savedMarketplaceRepository?.observeAllSavedItems() ?: flowOf(emptyList()))
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val savedMarketplaceIds: StateFlow<Set<String>> =
+        (savedMarketplaceRepository?.observeSavedIds() ?: flowOf(emptySet()))
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
     private val _isSyncingInnovations = MutableStateFlow(true)
     val isSyncingInnovations: StateFlow<Boolean> = _isSyncingInnovations.asStateFlow()
+
+    private val _hasCompletedInitialInnovationSync = MutableStateFlow(false)
 
     private val _isShowingOfflineCache = MutableStateFlow(false)
     val isShowingOfflineCache: StateFlow<Boolean> = _isShowingOfflineCache.asStateFlow()
@@ -193,40 +230,86 @@ class AppViewModel(
     private val cachedFilteredInnovations = combine(
         _searchQuery,
         _selectedCategory,
-        _selectedStage
-    ) { query, category, stage ->
-        Triple(query, category, stage)
-    }.flatMapLatest { (query, category, stage) ->
-        repository.observeCachedInnovations(
-            search = query,
-            category = category,
-            stage = stage
-        )
-    }
+        _selectedStage,
+        _showBookmarkedOnly
+    ) { query, category, stage, bookmarkedOnly ->
+        listOf(query, category, stage, bookmarkedOnly.toString())
+    }.flatMapLatest { params ->
+        val query = params[0]
+        val category = params[1]
+        val stage = params[2]
+        val bookmarkedOnly = params[3].toBoolean()
+        if (bookmarkedOnly && savedMarketplaceRepository != null) {
+            savedMarketplaceRepository.observeSavedItems(
+                search = query,
+                category = category,
+                stage = stage
+            )
+        } else {
+            repository.observeCachedInnovations(
+                search = query,
+                category = category,
+                stage = stage
+            ).combine(savedMarketplaceIds) { cached, savedIds ->
+                val overlaid = cached.map { item ->
+                    if (item.id in savedIds && !item.isBookmarked) {
+                        item.copy(isBookmarked = true)
+                    } else {
+                        item
+                    }
+                }
+                if (bookmarkedOnly) overlaid.filter { it.isBookmarked } else overlaid
+            }
+        }
+    }.flowOn(Dispatchers.Default)
 
-    private val hasAnyCachedInnovations = repository.observeCachedInnovations()
-        .map { it.isNotEmpty() }
+    val allMarketplaceInnovations: StateFlow<List<BackendInnovation>> =
+        repository.observeCachedInnovations(
+            search = "",
+            category = "All",
+            stage = "All"
+        ).flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val hasAnyCachedInnovations = repository.observeInnovationCount()
+        .map { it > 0 }
+        .flowOn(Dispatchers.Default)
+
+    private val syncStatusTuple = combine(
+        _isSyncingInnovations,
+        _hasCompletedInitialInnovationSync,
+        _innovationsSyncError,
+        _showBookmarkedOnly
+    ) { isSyncing, hasCompletedInitialSync, syncError, bookmarkedOnly ->
+        listOf(isSyncing, hasCompletedInitialSync, syncError, bookmarkedOnly)
+    }
 
     val innovationsState: StateFlow<UiState<List<BackendInnovation>>> = combine(
         cachedFilteredInnovations,
         hasAnyCachedInnovations,
-        _isSyncingInnovations,
-        _innovationsSyncError,
+        syncStatusTuple,
         _selectedSort
-    ) { filtered, hasAnyCached, isSyncing, syncError, sortMode ->
+    ) { filtered, hasAnyCached, syncTuple, sortMode ->
+        val isSyncing = syncTuple[0] as Boolean
+        val hasCompletedInitialSync = syncTuple[1] as Boolean
+        val syncError = syncTuple[2] as String?
+        val bookmarkedOnly = syncTuple[3] as Boolean
         val sorted = when (sortMode) {
             "Top Voted" -> filtered.sortedByDescending { it.likeCount }
             "Funding Goal" -> filtered.sortedByDescending { it.fundingGoal }
             else -> filtered
         }
         when {
+            bookmarkedOnly -> UiState.Success(sorted)
             sorted.isNotEmpty() -> UiState.Success(sorted)
             hasAnyCached -> UiState.Success(emptyList())
             isSyncing -> UiState.Loading
             syncError != null -> UiState.Error(syncError)
+            hasCompletedInitialSync -> UiState.Success(emptyList())
             else -> UiState.Loading
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     private val _selectedDetail = MutableStateFlow<BackendInnovation?>(null)
     val selectedDetail: StateFlow<BackendInnovation?> = _selectedDetail.asStateFlow()
@@ -239,6 +322,13 @@ class AppViewModel(
 
     private val _pitchDeckState = MutableStateFlow<UiState<PitchDeckResult>?>(null)
     val pitchDeckState: StateFlow<UiState<PitchDeckResult>?> = _pitchDeckState.asStateFlow()
+
+    private val _pitchDeckProgress = MutableStateFlow("Generating 5-slide executive investor summary...")
+    val pitchDeckProgress: StateFlow<String> = _pitchDeckProgress.asStateFlow()
+
+    private var pitchDeckJob: Job? = null
+    private var activePitchDeckInnovationId: String? = null
+    private val pitchDeckRequestSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
     private val _signedNdas = MutableStateFlow<Map<String, DigitalNdaRecord>>(emptyMap())
     val signedNdas: StateFlow<Map<String, DigitalNdaRecord>> = _signedNdas.asStateFlow()
@@ -339,8 +429,90 @@ class AppViewModel(
     private val _selectedTalentRole = MutableStateFlow("All")
     val selectedTalentRole: StateFlow<String> = _selectedTalentRole.asStateFlow()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val myFirestoreInnovations: StateFlow<List<Innovation>> = _firebaseUid
+        .flatMapLatest { uid ->
+            if (uid != null && ideaRepository != null) ideaRepository.observeMyInnovations(uid)
+            else flowOf(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _locallySubmittedMyInnovations = MutableStateFlow<List<BackendInnovation>>(emptyList())
+
+    private val _inMemoryIdeaDraft = MutableStateFlow<IdeaSubmissionDraft?>(null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val savedIdeaDraft: StateFlow<IdeaSubmissionDraft?> = combine(
+        _firebaseUid,
+        _currentUser
+    ) { uid, user ->
+        uid ?: user?.id
+    }.flatMapLatest { draftKey ->
+        ideaDraftStore?.observeDraft(draftKey) ?: _inMemoryIdeaDraft
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    private val _isSubmittingIdea = MutableStateFlow(false)
+    val isSubmittingIdea: StateFlow<Boolean> = _isSubmittingIdea.asStateFlow()
+
+    private val _submitIdeaError = MutableStateFlow<String?>(null)
+    val submitIdeaError: StateFlow<String?> = _submitIdeaError.asStateFlow()
+
+    private val _lastSubmittedInnovation = MutableStateFlow<BackendInnovation?>(null)
+    val lastSubmittedInnovation: StateFlow<BackendInnovation?> = _lastSubmittedInnovation.asStateFlow()
+
     private val _dashboardState = MutableStateFlow<UiState<DashboardStats>>(UiState.Success(DashboardStats()))
-    val dashboardState: StateFlow<UiState<DashboardStats>> = _dashboardState.asStateFlow()
+    val dashboardState: StateFlow<UiState<DashboardStats>> = combine(
+        _dashboardState,
+        myFirestoreInnovations,
+        _locallySubmittedMyInnovations,
+        incomingFirestoreProposals,
+        savedMarketplaceItems
+    ) { baseState, cloudMine, localMine, cloudProposals, localSaved ->
+        val mappedCloudMine = cloudMine.map { it.toBackendInnovation() }
+        val mergedMineMap = linkedMapOf<String, BackendInnovation>()
+        localMine.forEach { mergedMineMap[it.id] = it }
+        mappedCloudMine.forEach { mergedMineMap[it.id] = it }
+
+        when (baseState) {
+            is UiState.Success -> {
+                baseState.data.myInnovations.forEach { item ->
+                    mergedMineMap.putIfAbsent(item.id, item)
+                }
+                val mergedMine = mergedMineMap.values.toList()
+                val mergedSaved = if (baseState.data.savedList.isNotEmpty()) baseState.data.savedList else localSaved
+                val mergedProposalsCount = maxOf(baseState.data.proposalsReceived, cloudProposals.size)
+                val mergedUpvotes = maxOf(baseState.data.totalUpvotes, mergedMine.sumOf { it.likeCount })
+                UiState.Success(
+                    baseState.data.copy(
+                        innovationsPosted = maxOf(baseState.data.innovationsPosted, mergedMine.size),
+                        savedOpportunities = maxOf(baseState.data.savedOpportunities, mergedSaved.size),
+                        proposalsReceived = mergedProposalsCount,
+                        totalUpvotes = mergedUpvotes,
+                        myInnovations = mergedMine,
+                        savedList = mergedSaved
+                    )
+                )
+            }
+            is UiState.Error -> {
+                if (mergedMineMap.isNotEmpty() || localSaved.isNotEmpty()) {
+                    val mergedMine = mergedMineMap.values.toList()
+                    UiState.Success(
+                        DashboardStats(
+                            innovationsPosted = mergedMine.size,
+                            savedOpportunities = localSaved.size,
+                            proposalsReceived = cloudProposals.size,
+                            totalUpvotes = mergedMine.sumOf { it.likeCount },
+                            myInnovations = mergedMine,
+                            savedList = localSaved
+                        )
+                    )
+                } else {
+                    baseState
+                }
+            }
+            UiState.Loading -> baseState
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(DashboardStats()))
 
     private val _isRefreshingDashboard = MutableStateFlow(false)
     val isRefreshingDashboard: StateFlow<Boolean> = _isRefreshingDashboard.asStateFlow()
@@ -390,7 +562,14 @@ class AppViewModel(
     val savedProfileIds: StateFlow<Set<String>> = (portfolioRepository?.observeSavedProfileIds() ?: flowOf(emptySet()))
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
-    val availableInnovations: StateFlow<List<BackendInnovation>> = repository.observeCachedInnovations()
+    val availableInnovations: StateFlow<List<BackendInnovation>> = combine(
+        repository.observeCachedInnovations(),
+        savedMarketplaceIds
+    ) { cached, savedIds ->
+        cached.map { item ->
+            if (item.id in savedIds && !item.isBookmarked) item.copy(isBookmarked = true) else item
+        }
+    }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     private val _focusedInnovation = MutableStateFlow<BackendInnovation?>(null)
@@ -411,11 +590,20 @@ class AppViewModel(
     private val _canRegenerateLastReply = MutableStateFlow(false)
     val canRegenerateLastReply: StateFlow<Boolean> = _canRegenerateLastReply.asStateFlow()
 
-    private val _customApiKey = MutableStateFlow(tokenManager.getCustomApiKey().orEmpty())
+    private val _customApiKey = MutableStateFlow("")
     val customApiKey: StateFlow<String> = _customApiKey.asStateFlow()
 
     private val _isActionBusy = MutableStateFlow(false)
     val isActionBusy: StateFlow<Boolean> = _isActionBusy.asStateFlow()
+
+    private val _isSubmittingProposal = MutableStateFlow(false)
+    val isSubmittingProposal: StateFlow<Boolean> = _isSubmittingProposal.asStateFlow()
+
+    private val _isSavingProfileSettings = MutableStateFlow(false)
+    val isSavingProfileSettings: StateFlow<Boolean> = _isSavingProfileSettings.asStateFlow()
+
+    private val _profileSettingsError = MutableStateFlow<String?>(null)
+    val profileSettingsError: StateFlow<String?> = _profileSettingsError.asStateFlow()
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -611,6 +799,12 @@ class AppViewModel(
     )
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedKey = runCatching { tokenManager.getCustomApiKey().orEmpty() }.getOrDefault("")
+            if (savedKey.isNotBlank() && _customApiKey.value.isBlank()) {
+                _customApiKey.value = savedKey
+            }
+        }
         viewModelScope.launch {
             notificationDataStore?.ensureSeeded()
         }
@@ -639,7 +833,10 @@ class AppViewModel(
         loadCategories()
         viewModelScope.launch {
             val fbUser = runCatching { Firebase.auth.currentUser }.getOrNull()
-            if (repository.hasSavedToken()) {
+            val hasToken = withContext(Dispatchers.IO) {
+                runCatching { repository.hasSavedToken() }.getOrDefault(false)
+            }
+            if (hasToken) {
                 runCatching { repository.fetchCurrentUser() }
                     .onSuccess { user ->
                         val resolved = user ?: fbUser?.toAuthUser()
@@ -650,8 +847,11 @@ class AppViewModel(
                                 syncBackendUserToFirebase(user, preIssuedCustomToken = null)
                             } else {
                                 _firebaseUid.value = fbUser?.uid
+                                val stillHasToken = withContext(Dispatchers.IO) {
+                                    runCatching { repository.hasSavedToken() }.getOrDefault(false)
+                                }
                                 updateAuthSessionState(
-                                    status = if (fbUser != null && repository.hasSavedToken()) {
+                                    status = if (fbUser != null && stillHasToken) {
                                         AuthSyncStatus.SYNCED
                                     } else {
                                         AuthSyncStatus.BACKEND_DEGRADED
@@ -752,11 +952,20 @@ class AppViewModel(
         analyticsTracker.logMarketplaceSortSelected(sort)
     }
 
+    fun setShowBookmarkedOnly(enabled: Boolean) {
+        _showBookmarkedOnly.value = enabled
+    }
+
+    fun toggleShowBookmarkedOnly() {
+        _showBookmarkedOnly.value = !_showBookmarkedOnly.value
+    }
+
     fun clearMarketplaceFilters() {
         _searchQuery.value = ""
         _selectedCategory.value = "All"
         _selectedStage.value = "All"
         _selectedSort.value = "Featured"
+        _showBookmarkedOnly.value = false
         analyticsTracker.logMarketplaceFiltersCleared()
         loadInnovations()
     }
@@ -769,6 +978,35 @@ class AppViewModel(
     fun dismissAuthModal() {
         _authError.value = null
         _showAuthModal.value = false
+        _pendingSubmitIdeaAfterAuth.value = false
+        _authModalContextNote.value = null
+    }
+
+    fun requestSubmitIdeaNavigation(onImmediateNavigate: () -> Unit) {
+        _submitIdeaError.value = null
+        _lastSubmittedInnovation.value = null
+        if (isUserSignedIn()) {
+            _pendingSubmitIdeaAfterAuth.value = false
+            _authModalContextNote.value = null
+            onImmediateNavigate()
+        } else {
+            _pendingSubmitIdeaAfterAuth.value = true
+            _authModalContextNote.value =
+                "Sign in to submit your innovation, save drafts, and manage access controls."
+            openAuthModal()
+        }
+    }
+
+    fun consumeNavigateToSubmitIdeaEvent() {
+        _navigateToSubmitIdeaEvent.value = false
+    }
+
+    private fun triggerPendingSubmitIdeaRedirectIfNeeded() {
+        if (_pendingSubmitIdeaAfterAuth.value) {
+            _pendingSubmitIdeaAfterAuth.value = false
+            _authModalContextNote.value = null
+            _navigateToSubmitIdeaEvent.value = true
+        }
     }
 
     fun clearSnackbar() {
@@ -779,12 +1017,12 @@ class AppViewModel(
         _snackbarMessage.value = msg
     }
 
-    fun runConnectivityDiagnostics(context: Context? = appContext) {
-        if (networkDiagnosticManager.state.value.isChecking) return
+    fun runConnectivityDiagnostics(context: Context? = appContext, force: Boolean = true) {
+        if (!force && networkDiagnosticManager.state.value.isChecking) return
         val resolvedContext = context ?: appContext
         viewModelScope.launch {
             runCatching {
-                networkDiagnosticManager.checkConnectivity(resolvedContext)
+                networkDiagnosticManager.checkConnectivity(resolvedContext, force = force)
             }.onFailure { e ->
                 if (e is CancellationException) throw e
             }
@@ -809,6 +1047,7 @@ class AppViewModel(
                 _currentUser.value = user
                 _showAuthModal.value = false
                 _snackbarMessage.value = "Welcome back, ${user.name}!"
+                triggerPendingSubmitIdeaRedirectIfNeeded()
                 loadDashboardStats()
                 loadInnovations()
                 syncBackendUserToFirebase(user, preIssuedCustomToken = exchange.firebaseCustomToken)
@@ -838,6 +1077,7 @@ class AppViewModel(
                 _currentUser.value = user
                 _showAuthModal.value = false
                 _snackbarMessage.value = "Account created! Welcome, ${user.name}."
+                triggerPendingSubmitIdeaRedirectIfNeeded()
                 loadDashboardStats()
                 loadInnovations()
                 syncBackendUserToFirebase(user, preIssuedCustomToken = exchange.firebaseCustomToken)
@@ -864,6 +1104,7 @@ class AppViewModel(
         _showAuthModal.value = false
         if (!isAutoSignIn) {
             _snackbarMessage.value = "Signed in with Google as ${authUser.name}!"
+            triggerPendingSubmitIdeaRedirectIfNeeded()
         }
         viewModelScope.launch {
             bootstrapFirestoreForCurrentUser(fbUser, authUser)
@@ -1038,6 +1279,11 @@ class AppViewModel(
         runCatching { Firebase.auth.signOut() }
         _firebaseUid.value = null
         _currentUser.value = null
+        _pendingSubmitIdeaAfterAuth.value = false
+        _authModalContextNote.value = null
+        _navigateToSubmitIdeaEvent.value = false
+        _locallySubmittedMyInnovations.value = emptyList()
+        _lastSubmittedInnovation.value = null
         _authSessionState.value = UnifiedAuthSessionState(syncStatus = AuthSyncStatus.SIGNED_OUT)
         _activeConversationId.value = null
         _activeProjectId.value = null
@@ -1152,6 +1398,15 @@ class AppViewModel(
         loadCategories()
     }
 
+    fun ensureMarketplaceLoaded() {
+        val currentlySyncing = _isSyncingInnovations.value && innovationsJob?.isActive == true
+        if (currentlySyncing) return
+        val currentState = innovationsState.value
+        if (currentState is UiState.Error || !_hasCompletedInitialInnovationSync.value) {
+            loadInnovations()
+        }
+    }
+
     fun loadInnovations() {
         innovationsJob?.cancel()
         innovationsJob = viewModelScope.launch {
@@ -1177,6 +1432,7 @@ class AppViewModel(
                     )
                 }
             } finally {
+                _hasCompletedInitialInnovationSync.value = true
                 _isSyncingInnovations.value = false
             }
         }
@@ -1223,7 +1479,17 @@ class AppViewModel(
             try {
                 val (detail, comments) = repository.fetchInnovationDetail(id)
                 if (detail != null) {
-                    _selectedDetail.value = detail
+                    val isLocallySaved = savedMarketplaceRepository?.isSaved(detail.id) == true ||
+                        detail.id in savedMarketplaceIds.value
+                    val mergedDetail = if (isLocallySaved && !detail.isBookmarked) {
+                        detail.copy(isBookmarked = true)
+                    } else {
+                        detail
+                    }
+                    _selectedDetail.value = mergedDetail
+                    if (isLocallySaved) {
+                        savedMarketplaceRepository?.refreshSavedSnapshotIfPresent(mergedDetail)
+                    }
                 }
                 _detailComments.value = comments
             } catch (e: CancellationException) {
@@ -1291,42 +1557,44 @@ class AppViewModel(
     }
 
     fun toggleBookmark(innovation: BackendInnovation) {
-        if (!isUserSignedIn()) {
-            _snackbarMessage.value = "Sign in to bookmark innovations."
-            openAuthModal()
-            return
-        }
-        val optimistic = innovation.copy(isBookmarked = !innovation.isBookmarked)
+        val currentlySaved = innovation.isBookmarked || innovation.id in savedMarketplaceIds.value
+        val optimistic = innovation.copy(isBookmarked = !currentlySaved)
         applyInnovationUpdate(optimistic)
 
         viewModelScope.launch {
-            if (!repository.hasSavedToken()) {
-                analyticsTracker.logInnovationBookmarked(
-                    innovationId = optimistic.id,
-                    category = optimistic.category,
-                    bookmarked = optimistic.isBookmarked
-                )
-                _snackbarMessage.value = if (optimistic.isBookmarked) "Saved to bookmarks" else "Removed from bookmarks"
-                loadDashboardStats()
-                return@launch
-            }
             try {
-                val bookmarked = repository.toggleFavourite(innovation.id)
-                val synced = optimistic.copy(isBookmarked = bookmarked ?: optimistic.isBookmarked)
-                applyInnovationUpdate(synced)
+                val isNowSaved = if (savedMarketplaceRepository != null) {
+                    if (optimistic.isBookmarked) {
+                        savedMarketplaceRepository.saveItem(optimistic)
+                        true
+                    } else {
+                        savedMarketplaceRepository.removeItem(optimistic.id)
+                        false
+                    }
+                } else {
+                    optimistic.isBookmarked
+                }
+                val localUpdated = optimistic.copy(isBookmarked = isNowSaved)
+                applyInnovationUpdate(localUpdated)
                 analyticsTracker.logInnovationBookmarked(
-                    innovationId = synced.id,
-                    category = synced.category,
-                    bookmarked = synced.isBookmarked
+                    innovationId = localUpdated.id,
+                    category = localUpdated.category,
+                    bookmarked = localUpdated.isBookmarked
                 )
-                _snackbarMessage.value = if (synced.isBookmarked) "Saved to bookmarks" else "Removed from bookmarks"
+                _snackbarMessage.value = if (localUpdated.isBookmarked) {
+                    "Saved offline to Bookmarks"
+                } else {
+                    "Removed from Bookmarks"
+                }
+
+                // Best-effort sync to backend when signed in; keep local Room bookmark intact if offline.
+                val hasBackendToken = withContext(Dispatchers.IO) { repository.hasSavedToken() }
+                if (isUserSignedIn() && hasBackendToken) {
+                    runCatching { repository.toggleFavourite(innovation.id) }
+                }
                 loadDashboardStats()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: BackendApiException) {
-                applyInnovationUpdate(innovation)
-                if (e.code == 401) openAuthModal()
-                _snackbarMessage.value = e.message
             } catch (e: Exception) {
                 applyInnovationUpdate(innovation)
                 _snackbarMessage.value = e.localizedMessage ?: "Unable to update bookmark."
@@ -1400,6 +1668,29 @@ class AppViewModel(
         onSuccess: () -> Unit,
         onError: (String) -> Unit = {}
     ) {
+        if (_isSubmittingProposal.value) {
+            return
+        }
+        val cleanType = type.trim()
+        val cleanAmount = amount.trim()
+        val cleanMessage = message.trim()
+        val cleanContact = contactInfo.trim()
+
+        val validation = com.example.ui.components.validateCollaborationProposalInput(
+            selectedType = cleanType,
+            amount = cleanAmount,
+            message = cleanMessage,
+            contactInfo = cleanContact
+        )
+        if (!validation.isValid) {
+            val firstError = validation.typeError
+                ?: validation.amountError
+                ?: validation.messageError
+                ?: validation.contactError
+                ?: "Please check your proposal fields."
+            onError(firstError)
+            return
+        }
         if (!isUserSignedIn()) {
             val msg = "Sign in to submit a collaboration proposal."
             _snackbarMessage.value = msg
@@ -1407,41 +1698,93 @@ class AppViewModel(
             openAuthModal()
             return
         }
+        _isSubmittingProposal.value = true
         viewModelScope.launch {
             _isActionBusy.value = true
             try {
                 val targetInnovation = _selectedDetail.value?.takeIf { it.id == innovationId }
                     ?: availableInnovations.value.firstOrNull { it.id == innovationId }
                 val fbUid = Firebase.auth.currentUser?.uid
-                if (repository.hasSavedToken()) {
-                    repository.submitProposal(innovationId, type, amount, message, contactInfo)
-                } else if (fbUid != null && ideaRepository != null && targetInnovation != null) {
-                    val recipientId = targetInnovation.authorId.takeIf { it.isNotBlank() && it != fbUid }
-                    if (recipientId != null) {
-                        ideaRepository.submitCollaborationProposal(
-                            recipientId = recipientId,
-                            recipientName = targetInnovation.authorName,
+                val isShowcaseSeed = innovationId.startsWith("seed_")
+                val hasBackendToken = withContext(Dispatchers.IO) { repository.hasSavedToken() }
+                var persisted = false
+                var backendError: Exception? = null
+
+                if (hasBackendToken && !isShowcaseSeed) {
+                    try {
+                        repository.submitProposal(
                             innovationId = innovationId,
-                            innovationTitle = targetInnovation.title,
-                            proposalType = type,
-                            amount = amount,
-                            message = message,
-                            contactInfo = contactInfo,
-                            sharedIdeaScope = ShareIdeaScope.PROBLEM_SUMMARY,
-                            sharedIdeaSummary = targetInnovation.description.take(280),
-                            senderProfile = myFirestoreProfile.value
+                            type = cleanType,
+                            amount = cleanAmount,
+                            message = cleanMessage,
+                            contactInfo = cleanContact
                         )
+                        persisted = true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Backend submitProposal failed for $innovationId; attempting Firestore fallback", e)
+                        backendError = e
                     }
                 }
+
+                if (!persisted && fbUid != null && ideaRepository != null) {
+                    val safeIdPattern = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
+                    val safeInnovationId = innovationId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+                        .take(120)
+                        .ifBlank { "listing_item" }
+                    val rawAuthorId = targetInnovation?.authorId?.trim().orEmpty()
+                    val resolvedRecipientId = when {
+                        rawAuthorId.isNotBlank() &&
+                            rawAuthorId != fbUid &&
+                            safeIdPattern.matches(rawAuthorId) -> rawAuthorId
+                        else -> "creator_${safeInnovationId.take(64)}"
+                    }
+                    ideaRepository.submitCollaborationProposal(
+                        recipientId = resolvedRecipientId,
+                        recipientName = targetInnovation?.authorName.orEmpty().ifBlank { "Innovation Creator" },
+                        innovationId = safeInnovationId,
+                        innovationTitle = targetInnovation?.title.orEmpty().ifBlank { "Innovation Listing" },
+                        proposalType = cleanType,
+                        amount = cleanAmount,
+                        message = cleanMessage,
+                        contactInfo = cleanContact,
+                        sharedIdeaScope = ShareIdeaScope.PROBLEM_SUMMARY,
+                        sharedIdeaSummary = targetInnovation?.description?.take(280),
+                        senderProfile = myFirestoreProfile.value
+                    )
+                    persisted = true
+                }
+
+                if (!persisted) {
+                    val cause = backendError
+                    if (cause is BackendApiException && cause.code == 401) {
+                        openAuthModal()
+                    }
+                    val errMsg = when {
+                        cause != null && !cause.message.isNullOrBlank() ->
+                            friendlyErrorMessage(cause, cause.message!!)
+                        isShowcaseSeed && fbUid == null -> {
+                            openAuthModal()
+                            "Sign in with Google to submit collaboration proposals on showcase listings."
+                        }
+                        else ->
+                            "Unable to save your proposal right now. Please sign in and check your internet connection."
+                    }
+                    _snackbarMessage.value = errMsg
+                    onError(errMsg)
+                    return@launch
+                }
+
                 notificationDataStore?.recordProposalSubmitted(
                     innovation = targetInnovation,
                     innovationId = innovationId,
-                    proposalType = type,
-                    amount = amount
+                    proposalType = cleanType,
+                    amount = cleanAmount
                 )
                 analyticsTracker.logProposalSubmitted(
                     innovationId = innovationId,
-                    proposalType = type
+                    proposalType = cleanType
                 )
                 _snackbarMessage.value = "Collaboration proposal submitted!"
                 loadDashboardStats()
@@ -1450,14 +1793,16 @@ class AppViewModel(
                 throw e
             } catch (e: BackendApiException) {
                 if (e.code == 401) openAuthModal()
-                val errMsg = e.message ?: "Failed to submit proposal."
+                val errMsg = e.message?.takeIf { it.isNotBlank() } ?: "Failed to submit proposal."
                 _snackbarMessage.value = errMsg
                 onError(errMsg)
             } catch (e: Exception) {
-                val errMsg = e.localizedMessage ?: "Failed to submit proposal."
+                Log.e(TAG, "Failed to submit proposal for $innovationId", e)
+                val errMsg = friendlyErrorMessage(e, "Failed to submit proposal. Please check your connection and try again.")
                 _snackbarMessage.value = errMsg
                 onError(errMsg)
             } finally {
+                _isSubmittingProposal.value = false
                 _isActionBusy.value = false
             }
         }
@@ -1485,10 +1830,29 @@ class AppViewModel(
     }
 
     fun generatePitchDeck(innovation: BackendInnovation) {
-        viewModelScope.launch {
-            _pitchDeckState.value = UiState.Loading
+        if (pitchDeckJob?.isActive == true &&
+            activePitchDeckInnovationId == innovation.id &&
+            _pitchDeckState.value is UiState.Loading
+        ) {
+            return
+        }
+        val requestToken = pitchDeckRequestSeq.incrementAndGet()
+        pitchDeckJob?.cancel()
+        activePitchDeckInnovationId = innovation.id
+        _pitchDeckProgress.value = "Preparing 5-slide investor pitch deck..."
+        _pitchDeckState.value = UiState.Loading
+
+        pitchDeckJob = viewModelScope.launch {
             try {
-                val deck = aiCopilotRepository.generateBackendPitchDeck(innovation)
+                val deck = aiCopilotRepository.generateBackendPitchDeck(
+                    innovation = innovation,
+                    onProgress = { stage ->
+                        if (pitchDeckRequestSeq.get() == requestToken && activePitchDeckInnovationId == innovation.id) {
+                            _pitchDeckProgress.value = stage
+                        }
+                    }
+                )
+                if (pitchDeckRequestSeq.get() != requestToken || activePitchDeckInnovationId != innovation.id) return@launch
                 _pitchDeckState.value = UiState.Success(deck)
                 analyticsTracker.logCopilotPitchDeckGenerated(
                     innovationId = innovation.id,
@@ -1504,6 +1868,7 @@ class AppViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (pitchDeckRequestSeq.get() != requestToken || activePitchDeckInnovationId != innovation.id) return@launch
                 Log.e(TAG, "Failed to generate 5-slide AI pitch deck", e)
                 analyticsTracker.logCopilotPitchDeckGenerated(
                     innovationId = innovation.id,
@@ -1511,13 +1876,18 @@ class AppViewModel(
                     success = false
                 )
                 _pitchDeckState.value = UiState.Error(
-                    e.localizedMessage ?: "Failed to generate 5-slide AI pitch deck."
+                    e.message?.takeIf { it.isNotBlank() }
+                        ?: "Failed to generate 5-slide AI pitch deck. Please check your connection and tap Retry."
                 )
             }
         }
     }
 
     fun clearPitchDeck() {
+        pitchDeckRequestSeq.incrementAndGet()
+        pitchDeckJob?.cancel()
+        pitchDeckJob = null
+        activePitchDeckInnovationId = null
         _pitchDeckState.value = null
     }
 
@@ -1666,6 +2036,64 @@ class AppViewModel(
         }
     }
 
+    fun clearProfileSettingsError() {
+        _profileSettingsError.value = null
+    }
+
+    fun updateProfileDisplayNameAndBio(
+        displayName: String,
+        bio: String,
+        avatarUrl: String? = null,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_isSavingProfileSettings.value) return
+        val validation = com.example.ui.screens.validateProfileSettingsInput(displayName, bio)
+        if (!validation.isValid) {
+            _profileSettingsError.value = validation.displayNameError ?: validation.bioError
+            return
+        }
+        val cleanName = displayName.trim()
+        val cleanBio = bio.trim()
+        val repo = ideaRepository
+        if (Firebase.auth.currentUser == null || repo == null) {
+            _profileSettingsError.value = "Sign in with Google to update your profile."
+            _snackbarMessage.value = "Sign in with Google to update your profile."
+            openAuthModal()
+            return
+        }
+
+        viewModelScope.launch {
+            _isSavingProfileSettings.value = true
+            _profileSettingsError.value = null
+            try {
+                val result = repo.updateDisplayNameAndBio(
+                    displayName = cleanName,
+                    bio = cleanBio,
+                    avatarUrl = avatarUrl
+                )
+                result.onSuccess { updated ->
+                    _currentUser.update { existing ->
+                        existing?.copy(
+                            name = updated.name,
+                            avatarUrl = updated.avatarUrl ?: existing.avatarUrl
+                        )
+                    }
+                    _snackbarMessage.value = "Profile settings saved."
+                    onSuccess()
+                }.onFailure { err ->
+                    val message = err.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "Failed to save profile settings."
+                    _profileSettingsError.value = message
+                    _snackbarMessage.value = message
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _isSavingProfileSettings.value = false
+            }
+        }
+    }
+
     fun sendCollaborationProposal(
         recipientTalent: BackendTalent,
         innovation: BackendInnovation?,
@@ -1675,10 +2103,19 @@ class AppViewModel(
         contactInfo: String,
         shareScope: ShareIdeaScope,
         customProblemSummary: String = "",
+        onError: (String) -> Unit = {},
         onSuccess: () -> Unit
     ) {
+        if (_isSubmittingProposal.value) return
+        val cleanMessage = message.trim()
+        if (cleanMessage.length < 5) {
+            onError("Please enter an introduction or proposal note of at least 5 characters.")
+            return
+        }
         if (!isUserSignedIn()) {
-            _snackbarMessage.value = "Sign in to send a collaboration proposal."
+            val msg = "Sign in to send a collaboration proposal."
+            _snackbarMessage.value = msg
+            onError(msg)
             openAuthModal()
             return
         }
@@ -1700,48 +2137,79 @@ class AppViewModel(
             else -> innovation.title
         }
 
+        val currentDisplayName = (myFirestoreProfile.value?.name?.takeIf { it.isNotBlank() }
+            ?: _currentUser.value?.name
+            ?: Firebase.auth.currentUser?.displayName).orEmpty().trim()
+        val isSelfTalent = currentFbUid != null &&
+            recipientTalent.id == currentFbUid &&
+            (currentDisplayName.isBlank() ||
+                recipientTalent.name.trim().equals(currentDisplayName, ignoreCase = true))
+        val effectiveRecipientId = when {
+            recipientTalent.id.isNotBlank() && recipientTalent.id != currentFbUid -> recipientTalent.id
+            !isSelfTalent -> {
+                val slug = recipientTalent.name.trim().lowercase()
+                    .replace(Regex("[^a-z0-9]+"), "_")
+                    .trim('_')
+                    .take(64)
+                    .ifBlank { "member" }
+                "talent_$slug"
+            }
+            else -> recipientTalent.id
+        }
+
+        _isSubmittingProposal.value = true
         viewModelScope.launch {
             _isActionBusy.value = true
             try {
-                if (currentFbUid != null && ideaRepository != null && recipientTalent.id != currentFbUid) {
+                val hasBackendToken = withContext(Dispatchers.IO) { repository.hasSavedToken() }
+                if (currentFbUid != null && ideaRepository != null && !isSelfTalent && effectiveRecipientId != currentFbUid) {
                     ideaRepository.submitCollaborationProposal(
-                        recipientId = recipientTalent.id,
+                        recipientId = effectiveRecipientId,
                         recipientName = recipientTalent.name,
                         innovationId = sharedInnovationId,
                         innovationTitle = sharedTitle,
                         proposalType = proposalType,
-                        amount = amount,
-                        message = message,
-                        contactInfo = contactInfo,
+                        amount = amount.trim(),
+                        message = cleanMessage,
+                        contactInfo = contactInfo.trim(),
                         sharedIdeaScope = shareScope,
                         sharedIdeaSummary = controlledSummary,
                         senderProfile = myFirestoreProfile.value
                     )
                     _snackbarMessage.value = "Proposal sent to ${recipientTalent.name}!"
                     onSuccess()
-                } else if (repository.hasSavedToken() && sharedInnovationId != null) {
+                } else if (hasBackendToken && sharedInnovationId != null) {
                     val composedMsg = buildString {
-                        append("To ${recipientTalent.name}: $message")
+                        append("To ${recipientTalent.name}: $cleanMessage")
                         if (!controlledSummary.isNullOrBlank()) {
                             append("\n\n$controlledSummary")
                         }
                     }
-                    repository.submitProposal(sharedInnovationId, proposalType, amount, composedMsg, contactInfo)
+                    repository.submitProposal(sharedInnovationId, proposalType, amount.trim(), composedMsg, contactInfo.trim())
                     _snackbarMessage.value = "Proposal sent to ${recipientTalent.name}!"
                     loadDashboardStats()
                     onSuccess()
                 } else if (currentFbUid == null) {
-                    _snackbarMessage.value = "Sign in with Google to send direct collaboration proposals."
+                    val msg = "Sign in with Google to send direct collaboration proposals."
+                    _snackbarMessage.value = msg
+                    onError(msg)
                     openAuthModal()
                 } else {
-                    _snackbarMessage.value = "You cannot send a proposal to your own profile."
+                    val msg = "You cannot send a proposal to your own profile."
+                    _snackbarMessage.value = msg
+                    onError(msg)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _snackbarMessage.value = e.localizedMessage
-                    ?: "Could not deliver proposal. Target profile may not yet be synced on Firestore."
+                val errMsg = friendlyErrorMessage(
+                    e,
+                    "Could not deliver proposal. Please check your connection and try again."
+                )
+                _snackbarMessage.value = errMsg
+                onError(errMsg)
             } finally {
+                _isSubmittingProposal.value = false
                 _isActionBusy.value = false
             }
         }
@@ -1773,8 +2241,11 @@ class AppViewModel(
     fun loadDashboardStats(isPullRefresh: Boolean = false) {
         if (!repository.hasSavedToken()) {
             _isRefreshingDashboard.value = false
-            if (isUserSignedIn()) {
-                val saved = availableInnovations.value.filter { it.isBookmarked }
+            val localSavedMap = linkedMapOf<String, BackendInnovation>()
+            savedMarketplaceItems.value.forEach { localSavedMap[it.id] = it }
+            availableInnovations.value.filter { it.isBookmarked }.forEach { localSavedMap.putIfAbsent(it.id, it) }
+            val saved = localSavedMap.values.toList()
+            if (isUserSignedIn() || saved.isNotEmpty()) {
                 val totalLikes = availableInnovations.value.count { it.isLiked }
                 val cloudProposalCount = incomingFirestoreProposals.value.size
                 val postedCount = myTalentProfile.value?.projectsCount?.toInt() ?: 0
@@ -1827,6 +2298,142 @@ class AppViewModel(
                 }
             } finally {
                 _isRefreshingDashboard.value = false
+            }
+        }
+    }
+
+    // --- Guided 5-Step Idea Submission & Drafts ---
+
+    private fun currentDraftOwnerKey(): String? = _firebaseUid.value ?: _currentUser.value?.id
+
+    fun clearSubmitIdeaFeedback() {
+        _submitIdeaError.value = null
+        _lastSubmittedInnovation.value = null
+    }
+
+    fun saveIdeaSubmissionDraft(draft: IdeaSubmissionDraft, showToast: Boolean = true) {
+        val stamped = draft.copy(updatedAtMs = System.currentTimeMillis())
+        _inMemoryIdeaDraft.value = stamped
+        viewModelScope.launch {
+            runCatching {
+                ideaDraftStore?.saveDraft(currentDraftOwnerKey(), stamped)
+            }.onSuccess {
+                if (showToast) {
+                    _snackbarMessage.value = "Idea draft saved. Resume anytime from your Dashboard."
+                }
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                Log.w(TAG, "Unable to persist idea draft: ${e.message}")
+            }
+        }
+    }
+
+    fun clearIdeaSubmissionDraft(showToast: Boolean = false) {
+        _inMemoryIdeaDraft.value = null
+        viewModelScope.launch {
+            runCatching {
+                ideaDraftStore?.clearDraft(currentDraftOwnerKey())
+            }
+            if (showToast) {
+                _snackbarMessage.value = "Saved idea draft cleared."
+            }
+        }
+    }
+
+    fun submitGuidedIdea(
+        draft: IdeaSubmissionDraft,
+        onSuccess: (BackendInnovation) -> Unit = {}
+    ) {
+        if (_isSubmittingIdea.value) return
+        val validation = validateFullIdeaSubmission(draft)
+        if (!validation.isValid) {
+            _submitIdeaError.value = "Please complete all required fields before submitting."
+            return
+        }
+        if (!isUserSignedIn()) {
+            _pendingSubmitIdeaAfterAuth.value = true
+            _authModalContextNote.value =
+                "Sign in to publish or save your innovation securely to IDEA2IMPACT."
+            _submitIdeaError.value = "Please sign in first to submit your idea."
+            openAuthModal()
+            return
+        }
+
+        val fbUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+        val repo = ideaRepository
+        if (fbUser == null || repo == null) {
+            val msg = "Connect your Google cloud session in Sign In to publish innovations securely."
+            _submitIdeaError.value = msg
+            _pendingSubmitIdeaAfterAuth.value = true
+            _authModalContextNote.value = msg
+            openAuthModal()
+            return
+        }
+
+        viewModelScope.launch {
+            _isSubmittingIdea.value = true
+            _submitIdeaError.value = null
+            _isActionBusy.value = true
+            try {
+                val created = repo.submitGuidedInnovation(
+                    draft = draft,
+                    authorProfile = myFirestoreProfile.value
+                )
+                val backendItem = created.toBackendInnovation()
+                _locallySubmittedMyInnovations.update { existing ->
+                    listOf(backendItem) + existing.filterNot { it.id == backendItem.id }
+                }
+                if (created.visibility == IdeaVisibilityOption.PUBLIC.firestoreValue) {
+                    runCatching { repository.cacheSubmittedInnovation(backendItem) }
+                }
+                _inMemoryIdeaDraft.value = null
+                runCatching { ideaDraftStore?.clearDraft(currentDraftOwnerKey()) }
+                val visibilityLabel = IdeaVisibilityOption.fromValue(created.visibility).title
+                notificationDataStore?.recordPlatformUpdate(
+                    title = "Idea Submitted ($visibilityLabel)",
+                    message = "\"${backendItem.title}\" is now saved under ${backendItem.category}.",
+                    innovationId = backendItem.id,
+                    dedupeKey = "submitted_idea_${backendItem.id}"
+                )
+                _lastSubmittedInnovation.value = backendItem
+                _snackbarMessage.value = "\"${backendItem.title}\" submitted successfully!"
+                loadDashboardStats()
+                onSuccess(backendItem)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = friendlyErrorMessage(
+                    e,
+                    "Unable to submit your idea right now. Please verify your connection and try again."
+                )
+                _submitIdeaError.value = message
+                _snackbarMessage.value = message
+            } finally {
+                _isSubmittingIdea.value = false
+                _isActionBusy.value = false
+            }
+        }
+    }
+
+    fun updateInnovationVisibility(innovationId: String, visibility: String) {
+        val repo = ideaRepository ?: return
+        viewModelScope.launch {
+            _isActionBusy.value = true
+            try {
+                val result = repo.updateInnovationVisibility(innovationId, visibility)
+                result.onSuccess {
+                    val cleanVis = IdeaVisibilityOption.fromValue(visibility).firestoreValue
+                    _locallySubmittedMyInnovations.update { list ->
+                        list.map { item ->
+                            if (item.id == innovationId) item.copy(visibility = cleanVis) else item
+                        }
+                    }
+                    _snackbarMessage.value = "Visibility updated to ${IdeaVisibilityOption.fromValue(cleanVis).title}."
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Failed to update visibility."
+                }
+            } finally {
+                _isActionBusy.value = false
             }
         }
     }
@@ -1884,7 +2491,7 @@ class AppViewModel(
         _canRegenerateLastReply.value = false
 
         val targetInnovation = _focusedInnovation.value ?: _selectedDetail.value
-        val catalogSnapshot = if (targetInnovation == null) availableInnovations.value.take(6) else emptyList()
+        val catalogSnapshot = availableInnovations.value.take(60)
         val talentSnapshot = (talentsState.value as? UiState.Success)?.data.orEmpty().take(8)
         val userKey = _customApiKey.value.takeIf { it.isNotBlank() }
         val modelTier = when {
@@ -1950,7 +2557,8 @@ class AppViewModel(
                 val lowerPrompt = trimmed.lowercase()
                 val needsWorkbookSearch = SanaPromptEngine.isIdeaSubmissionOrEvaluation(trimmed) ||
                     lowerPrompt.contains("workbook") ||
-                    lowerPrompt.contains("dataset")
+                    lowerPrompt.contains("dataset") ||
+                    targetInnovation != null
                 val workbookResult = if (needsWorkbookSearch) {
                     startupWorkbookRepository?.searchAsync(
                         prompt = trimmed,
@@ -1984,6 +2592,7 @@ class AppViewModel(
                         useFastModel = _useFastAiModel.value
                     )
                     updateAiStatus(AiRequestPhase.STREAMING)
+                    statusTickerJob.cancel()
                     responseLength = reply.length
                     _copilotMessages.update { msgs ->
                         msgs.map {
@@ -2006,7 +2615,12 @@ class AppViewModel(
                         talentContext = talentSnapshot,
                         directorySummaryLines = directoryLines,
                         workbookSearchResult = workbookResult,
-                        onPhaseChange = { phase -> updateAiStatus(phase) },
+                        onPhaseChange = { phase ->
+                            updateAiStatus(phase)
+                            if (phase == AiRequestPhase.STREAMING) {
+                                statusTickerJob.cancel()
+                            }
+                        },
                         onModelResolved = { route, modelName, switchedFromModel, fallbackReason ->
                             val isFastResolved = route == "fast_flash_lite"
                             resolvedModelLabel = if (isFastResolved) {
@@ -2037,6 +2651,9 @@ class AppViewModel(
                             }
                         }
                     ).collect { partial ->
+                        if (statusTickerJob.isActive) {
+                            statusTickerJob.cancel()
+                        }
                         responseLength = partial.length
                         _copilotMessages.update { msgs ->
                             msgs.map {
@@ -2158,6 +2775,7 @@ class AppViewModel(
                 }
             } finally {
                 statusTickerJob.cancel()
+                activePhase.value = AiRequestPhase.IDLE
                 _isAiLoading.value = false
                 _aiStatusState.value = AiStatusUiState()
                 _canRegenerateLastReply.value = lastPromptPayload != null
@@ -2827,6 +3445,7 @@ class AppViewModel(
         draft: StartCollaborationDraft,
         onCreated: (projectId: String, conversationId: String) -> Unit = { _, _ -> }
     ) {
+        if (_isActionBusy.value) return
         val repo = collaborationRepository ?: return
         if (_firebaseUid.value == null) {
             _snackbarMessage.value = "Sign in with Google to launch a collaboration workspace."
@@ -3155,8 +3774,9 @@ class AppViewModel(
             "Patent Professional" -> "Patent Professionals"
             else -> "Builders"
         }
+        val resolvedTalentId = if (id.startsWith("seed_talent_")) id else userId.ifBlank { id }
         return BackendTalent(
-            id = userId.ifBlank { id },
+            id = resolvedTalentId,
             name = name,
             role = role,
             roleCategory = roleCat,

@@ -14,9 +14,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SearchHistoryEntity::class,
         IdeaPortfolioEntity::class,
         InvestorPortfolioEntity::class,
-        SavedProfileEntity::class
+        SavedProfileEntity::class,
+        SavedMarketplaceItemEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class Idea2ImpactDatabase : RoomDatabase() {
@@ -25,6 +26,7 @@ abstract class Idea2ImpactDatabase : RoomDatabase() {
     abstract fun ideaPortfolioDao(): IdeaPortfolioDao
     abstract fun investorPortfolioDao(): InvestorPortfolioDao
     abstract fun savedProfileDao(): SavedProfileDao
+    abstract fun savedMarketplaceItemDao(): SavedMarketplaceItemDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -121,6 +123,40 @@ abstract class Idea2ImpactDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `saved_marketplace_items` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `stage` TEXT NOT NULL,
+                        `fundingGoal` REAL NOT NULL,
+                        `valuation` REAL NOT NULL,
+                        `imageUrl` TEXT,
+                        `authorId` TEXT NOT NULL,
+                        `authorName` TEXT NOT NULL,
+                        `authorTitle` TEXT NOT NULL,
+                        `authorAvatar` TEXT,
+                        `isVerifiedCreator` INTEGER NOT NULL,
+                        `likeCount` INTEGER NOT NULL,
+                        `commentCount` INTEGER NOT NULL,
+                        `isLiked` INTEGER NOT NULL,
+                        `ndaRequired` INTEGER NOT NULL,
+                        `createdAt` TEXT NOT NULL,
+                        `bookmarkedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_marketplace_items_category` ON `saved_marketplace_items` (`category`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_marketplace_items_stage` ON `saved_marketplace_items` (`stage`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_marketplace_items_bookmarkedAt` ON `saved_marketplace_items` (`bookmarkedAt`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: Idea2ImpactDatabase? = null
 
@@ -131,7 +167,8 @@ abstract class Idea2ImpactDatabase : RoomDatabase() {
                     Idea2ImpactDatabase::class.java,
                     "idea2impact_cache.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }

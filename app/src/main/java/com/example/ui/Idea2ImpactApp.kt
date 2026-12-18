@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.DarkMode
@@ -112,6 +113,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.util.CircularBitmapCropper
 import com.example.analytics.FirebaseAnalyticsTracker
 import com.example.analytics.LocalAnalyticsTracker
 import com.example.data.local.Idea2ImpactDatabase
@@ -128,27 +130,34 @@ import com.example.data.repository.EcosystemRepository
 import com.example.data.repository.IdeaRepository
 import com.example.data.repository.MessagingRepository
 import com.example.data.repository.PortfolioRepository
+import com.example.data.repository.SavedMarketplaceRepository
 import com.example.data.repository.StartupWorkbookRepository
 import com.example.ui.auth.attemptAutoSignIn
 import com.example.ui.auth.signOutWithCredentialClear
 import com.example.ui.components.BackendAuthModal
+import com.example.ui.components.CompactTopBarSubmitIdeaPill
 import com.example.ui.components.FirebaseDiagnosticsDialog
+import com.example.ui.components.LocalEnableSharedElements
 import com.example.ui.components.LocalNavAnimatedVisibilityScope
 import com.example.ui.components.LocalSharedTransitionScope
 import com.example.ui.components.MovableAiPopup
 import com.example.ui.components.NotificationCenterSheet
 import com.example.ui.components.OpeningSplashOverlay
+import com.example.ui.components.PrimarySubmitIdeaButton
 import com.example.ui.screens.CollaborationWorkspaceScreen
 import com.example.ui.screens.CollaborationsScreen
 import com.example.ui.screens.CopilotScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DetailScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.MarketAnalyticsScreen
 import com.example.ui.screens.MarketplaceScreen
 import com.example.ui.screens.MatchesScreen
 import com.example.ui.screens.MessagesScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PricingScreen
+import com.example.ui.screens.ProfileSettingsScreen
+import com.example.ui.screens.SubmitIdeaScreen
 import com.example.ui.screens.TalentScreen
 import com.example.ui.theme.Idea2ImpactTheme
 import com.google.firebase.Firebase
@@ -173,6 +182,9 @@ sealed interface AppRoute {
     @Serializable data object Messages : AppRoute
     @Serializable data object Collaborations : AppRoute
     @Serializable data object CollaborationWorkspace : AppRoute
+    @Serializable data object ProfileSettings : AppRoute
+    @Serializable data object MarketAnalytics : AppRoute
+    @Serializable data object SubmitIdea : AppRoute
 }
 
 private data class BottomTab(
@@ -193,7 +205,9 @@ private fun routeOrder(route: String?): Int {
         name.contains("Talents") -> 3
         name.contains("Dashboard") -> 4
         name.contains("Detail") || name.contains("Pricing") || name.contains("Matches") ||
-            name.contains("Messages") || name.contains("Collaboration") -> 5
+            name.contains("Messages") || name.contains("Collaboration") ||
+            name.contains("ProfileSettings") || name.contains("MarketAnalytics") ||
+            name.contains("SubmitIdea") -> 5
         else -> 0
     }
 }
@@ -232,6 +246,9 @@ fun Idea2ImpactApp() {
                     investorPortfolioDao = database.investorPortfolioDao(),
                     savedProfileDao = database.savedProfileDao()
                 )
+                val savedMarketplaceRepository = SavedMarketplaceRepository(
+                    dao = database.savedMarketplaceItemDao()
+                )
                 AppViewModel(
                     repository = repository,
                     tokenManager = tokenManager,
@@ -243,6 +260,7 @@ fun Idea2ImpactApp() {
                     ideaRepository = ideaRepository,
                     appContext = app.applicationContext,
                     portfolioRepository = portfolioRepository,
+                    savedMarketplaceRepository = savedMarketplaceRepository,
                     messagingRepository = messagingRepository,
                     collaborationRepository = collaborationRepository,
                     startupWorkbookRepository = StartupWorkbookRepository(app.applicationContext)
@@ -261,9 +279,12 @@ fun Idea2ImpactApp() {
     val showAuthModal by viewModel.showAuthModal.collectAsStateWithLifecycle()
     val authError by viewModel.authError.collectAsStateWithLifecycle()
     val isAuthBusy by viewModel.isAuthBusy.collectAsStateWithLifecycle()
+    val authModalContextNote by viewModel.authModalContextNote.collectAsStateWithLifecycle()
+    val navigateToSubmitIdeaEvent by viewModel.navigateToSubmitIdeaEvent.collectAsStateWithLifecycle()
 
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val innovationsState by viewModel.innovationsState.collectAsStateWithLifecycle()
+    val allMarketplaceInnovations by viewModel.allMarketplaceInnovations.collectAsStateWithLifecycle()
     val isSyncingInnovations by viewModel.isSyncingInnovations.collectAsStateWithLifecycle()
     val isShowingOfflineCache by viewModel.isShowingOfflineCache.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
@@ -271,11 +292,14 @@ fun Idea2ImpactApp() {
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val selectedStage by viewModel.selectedStage.collectAsStateWithLifecycle()
     val selectedSort by viewModel.selectedSort.collectAsStateWithLifecycle()
+    val showBookmarkedOnly by viewModel.showBookmarkedOnly.collectAsStateWithLifecycle()
+    val savedMarketplaceIds by viewModel.savedMarketplaceIds.collectAsStateWithLifecycle()
 
     val selectedDetail by viewModel.selectedDetail.collectAsStateWithLifecycle()
     val detailComments by viewModel.detailComments.collectAsStateWithLifecycle()
     val signedNdas by viewModel.signedNdas.collectAsStateWithLifecycle()
     val pitchDeckState by viewModel.pitchDeckState.collectAsStateWithLifecycle()
+    val pitchDeckProgress by viewModel.pitchDeckProgress.collectAsStateWithLifecycle()
 
     val talentsState by viewModel.talentsState.collectAsStateWithLifecycle()
     val selectedTalentRole by viewModel.selectedTalentRole.collectAsStateWithLifecycle()
@@ -285,6 +309,10 @@ fun Idea2ImpactApp() {
     val incomingFirestoreProposals by viewModel.incomingFirestoreProposals.collectAsStateWithLifecycle()
     val sentFirestoreProposals by viewModel.sentFirestoreProposals.collectAsStateWithLifecycle()
 
+    val savedIdeaDraft by viewModel.savedIdeaDraft.collectAsStateWithLifecycle()
+    val isSubmittingIdea by viewModel.isSubmittingIdea.collectAsStateWithLifecycle()
+    val submitIdeaError by viewModel.submitIdeaError.collectAsStateWithLifecycle()
+    val lastSubmittedInnovation by viewModel.lastSubmittedInnovation.collectAsStateWithLifecycle()
     val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
     val isRefreshingDashboard by viewModel.isRefreshingDashboard.collectAsStateWithLifecycle()
     val ideaPortfolioItems by viewModel.ideaPortfolioItems.collectAsStateWithLifecycle()
@@ -308,6 +336,10 @@ fun Idea2ImpactApp() {
     val customApiKey by viewModel.customApiKey.collectAsStateWithLifecycle()
 
     val isBusy by viewModel.isActionBusy.collectAsStateWithLifecycle()
+    val isSubmittingProposal by viewModel.isSubmittingProposal.collectAsStateWithLifecycle()
+    val myFirestoreProfile by viewModel.myFirestoreProfile.collectAsStateWithLifecycle()
+    val isSavingProfileSettings by viewModel.isSavingProfileSettings.collectAsStateWithLifecycle()
+    val profileSettingsError by viewModel.profileSettingsError.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val networkDiagnosticState by viewModel.networkDiagnosticState.collectAsStateWithLifecycle()
     val diagnosticsReport by viewModel.diagnosticsReport.collectAsStateWithLifecycle()
@@ -397,9 +429,20 @@ fun Idea2ImpactApp() {
                 currentRouteName.contains("Messages") -> "messages"
                 currentRouteName.contains("CollaborationWorkspace") -> "collaboration_workspace"
                 currentRouteName.contains("Collaborations") -> "collaborations"
+                currentRouteName.contains("ProfileSettings") -> "profile_settings"
+                currentRouteName.contains("SubmitIdea") -> "submit_idea"
                 else -> currentRouteName.substringAfterLast('.')
             }
             analyticsTracker.logScreenView(screenName, currentRouteName.substringAfterLast('.'))
+        }
+    }
+
+    LaunchedEffect(navigateToSubmitIdeaEvent) {
+        if (navigateToSubmitIdeaEvent) {
+            viewModel.consumeNavigateToSubmitIdeaEvent()
+            navController.navigate(AppRoute.SubmitIdea) {
+                launchSingleTop = true
+            }
         }
     }
 
@@ -418,7 +461,9 @@ fun Idea2ImpactApp() {
         !currentRouteName.contains("Pricing") &&
         !currentRouteName.contains("Matches") &&
         !currentRouteName.contains("Messages") &&
-        !currentRouteName.contains("Collaboration")
+        !currentRouteName.contains("Collaboration") &&
+        !currentRouteName.contains("MarketAnalytics") &&
+        !currentRouteName.contains("SubmitIdea")
 
     val hapticManager = rememberHapticFeedbackManager()
 
@@ -429,6 +474,16 @@ fun Idea2ImpactApp() {
             popUpTo(AppRoute.Home) { saveState = true }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    fun openSubmitIdea() {
+        hapticManager.tap()
+        StartupSoundPlayer.playTap(context)
+        viewModel.requestSubmitIdeaNavigation {
+            navController.navigate(AppRoute.SubmitIdea) {
+                launchSingleTop = true
+            }
         }
     }
 
@@ -446,7 +501,18 @@ fun Idea2ImpactApp() {
 
             Row(modifier = Modifier.fillMaxSize()) {
                 if (useRail && showMainChrome) {
-                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        header = {
+                            PrimarySubmitIdeaButton(
+                                label = stringResource(R.string.submit_idea_cta_topbar_compact),
+                                onClick = ::openSubmitIdea,
+                                testTagName = "rail_submit_idea_button",
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                            )
+                        }
+                    ) {
                         bottomTabs.forEach { tab ->
                             val selected = currentRouteName.startsWith(tab.qualifiedName)
                             NavigationRailItem(
@@ -519,30 +585,37 @@ fun Idea2ImpactApp() {
                                     }
                                 },
                                 actions = {
-                                    IconButton(
-                                        onClick = {
-                                            hapticManager.tap()
-                                            StartupSoundPlayer.playTap(context)
-                                            navController.navigate(AppRoute.Messages)
-                                        },
-                                        modifier = Modifier.size(if (isCompactTopBar) 44.dp else 48.dp).testTag("header_messages_button")
-                                    ) {
-                                        BadgedBox(
-                                            badge = {
-                                                if (unreadMessagesCount > 0) {
-                                                    Badge {
-                                                        Text(
-                                                            text = if (unreadMessagesCount > 9) "9+" else unreadMessagesCount.toString()
-                                                        )
+                                    CompactTopBarSubmitIdeaPill(
+                                        isCompactTopBar = isCompactTopBar,
+                                        onClick = ::openSubmitIdea,
+                                        modifier = Modifier.padding(end = if (isCompactTopBar) 2.dp else 6.dp)
+                                    )
+                                    if (!isCompactTopBar) {
+                                        IconButton(
+                                            onClick = {
+                                                hapticManager.tap()
+                                                StartupSoundPlayer.playTap(context)
+                                                navController.navigate(AppRoute.Messages)
+                                            },
+                                            modifier = Modifier.size(48.dp).testTag("header_messages_button")
+                                        ) {
+                                            BadgedBox(
+                                                badge = {
+                                                    if (unreadMessagesCount > 0) {
+                                                        Badge {
+                                                            Text(
+                                                                text = if (unreadMessagesCount > 9) "9+" else unreadMessagesCount.toString()
+                                                            )
+                                                        }
                                                     }
                                                 }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.Chat,
+                                                    contentDescription = "Open messages",
+                                                    tint = if (unreadMessagesCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.Chat,
-                                                contentDescription = "Open messages",
-                                                tint = if (unreadMessagesCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
                                         }
                                     }
 
@@ -552,7 +625,7 @@ fun Idea2ImpactApp() {
                                             StartupSoundPlayer.playTap(context)
                                             showNotificationsSheet = true
                                         },
-                                        modifier = Modifier.size(if (isCompactTopBar) 44.dp else 48.dp).testTag("header_notifications_button")
+                                        modifier = Modifier.size(48.dp).testTag("header_notifications_button")
                                     ) {
                                         BadgedBox(
                                             badge = {
@@ -613,18 +686,53 @@ fun Idea2ImpactApp() {
                                                     hapticManager.tap()
                                                     showCompactMoreMenu = true
                                                 },
-                                                modifier = Modifier.size(44.dp).testTag("header_more_menu")
+                                                modifier = Modifier.size(48.dp).testTag("header_more_menu")
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.MoreVert,
-                                                    contentDescription = "Appearance and sound settings",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
+                                                BadgedBox(
+                                                    badge = {
+                                                        if (unreadMessagesCount > 0) {
+                                                            Badge {
+                                                                Text(
+                                                                    text = if (unreadMessagesCount > 9) "9+" else unreadMessagesCount.toString()
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.MoreVert,
+                                                        contentDescription = "Messages, appearance, and sound settings",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                             DropdownMenu(
                                                 expanded = showCompactMoreMenu,
                                                 onDismissRequest = { showCompactMoreMenu = false }
                                             ) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            if (unreadMessagesCount > 0) "Messages ($unreadMessagesCount)"
+                                                            else "Messages"
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.AutoMirrored.Filled.Chat,
+                                                            contentDescription = null
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        hapticManager.tap()
+                                                        StartupSoundPlayer.playTap(context)
+                                                        showCompactMoreMenu = false
+                                                        navController.navigate(AppRoute.Messages)
+                                                    },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("header_messages_button")
+                                                )
                                                 DropdownMenuItem(
                                                     text = { Text(if (isSoundEnabled) "Sound: On" else "Sound: Off") },
                                                     leadingIcon = {
@@ -684,63 +792,71 @@ fun Idea2ImpactApp() {
                                             Text("Login", maxLines = 1)
                                         }
                                     } else {
-                                        Box(modifier = Modifier.padding(end = if (isCompactTopBar) 8.dp else 12.dp)) {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.primaryContainer,
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                                        Box(modifier = Modifier.padding(end = if (isCompactTopBar) 4.dp else 8.dp)) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
                                                 modifier = Modifier
-                                                    .size(36.dp)
+                                                    .size(48.dp)
+                                                    .clip(CircleShape)
                                                     .clickable {
                                                         hapticManager.tap()
                                                         showUserMenu = true
                                                     }
                                                     .testTag("header_user_avatar")
                                             ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    if (!user.avatarUrl.isNullOrBlank()) {
-                                                        AsyncImage(
-                                                            model = user.avatarUrl,
-                                                            contentDescription = "${user.name} profile photo",
-                                                            contentScale = ContentScale.Crop,
-                                                            modifier = Modifier
-                                                                .fillMaxSize()
-                                                                .clip(CircleShape)
-                                                        )
-                                                    } else {
-                                                        Text(
-                                                            text = user.name.take(1).uppercase(),
-                                                            style = MaterialTheme.typography.labelLarge,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                                                        )
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    val headerAvatarUrl = myFirestoreProfile?.avatarUrl?.takeIf { it.isNotBlank() }
+                                                        ?: user.avatarUrl
+                                                    val headerUserName = myFirestoreProfile?.name?.takeIf { it.isNotBlank() }
+                                                        ?: user.name
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        if (!headerAvatarUrl.isNullOrBlank()) {
+                                                            val headerAvatarModel = remember(headerAvatarUrl) {
+                                                                CircularBitmapCropper.toDisplayModel(headerAvatarUrl)
+                                                            }
+                                                            AsyncImage(
+                                                                model = headerAvatarModel,
+                                                                contentDescription = "$headerUserName profile photo",
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier
+                                                                    .fillMaxSize()
+                                                                    .clip(CircleShape)
+                                                            )
+                                                        } else {
+                                                            Text(
+                                                                text = headerUserName.take(1).uppercase(),
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
 
                                             DropdownMenu(
                                                 expanded = showUserMenu,
-                                                onDismissRequest = { showUserMenu = false }
+                                                onDismissRequest = { showUserMenu = false },
+                                                modifier = Modifier.testTag("profile_popup_menu")
                                             ) {
                                                 DropdownMenuItem(
-                                                    text = { Text("Dashboard") },
-                                                    onClick = {
-                                                        showUserMenu = false
-                                                        navigateTopTab(bottomTabs[4])
-                                                    }
-                                                )
-                                                DropdownMenuItem(
                                                     text = {
-                                                        Text(
-                                                            if (unreadMessagesCount > 0) "Messages ($unreadMessagesCount)"
-                                                            else "Messages"
-                                                        )
+                                                        Text(stringResource(R.string.profile_settings_menu_item))
                                                     },
                                                     onClick = {
                                                         hapticManager.tap()
                                                         showUserMenu = false
-                                                        navController.navigate(AppRoute.Messages)
-                                                    }
+                                                        viewModel.clearProfileSettingsError()
+                                                        navController.navigate(AppRoute.ProfileSettings)
+                                                    },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("profile_menu_profile_settings")
                                                 )
                                                 DropdownMenuItem(
                                                     text = {
@@ -753,7 +869,23 @@ fun Idea2ImpactApp() {
                                                         hapticManager.tap()
                                                         showUserMenu = false
                                                         navController.navigate(AppRoute.Collaborations)
-                                                    }
+                                                    },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("profile_menu_collaborations")
+                                                )
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(stringResource(R.string.market_analytics_menu_item))
+                                                    },
+                                                    onClick = {
+                                                        hapticManager.tap()
+                                                        showUserMenu = false
+                                                        navController.navigate(AppRoute.MarketAnalytics)
+                                                    },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("profile_menu_market_analytics")
                                                 )
                                                 DropdownMenuItem(
                                                     text = { Text("Plans & Pricing") },
@@ -761,7 +893,10 @@ fun Idea2ImpactApp() {
                                                         hapticManager.tap()
                                                         showUserMenu = false
                                                         navController.navigate(AppRoute.Pricing)
-                                                    }
+                                                    },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("profile_menu_pricing")
                                                 )
                                                 DropdownMenuItem(
                                                     text = { Text("Sign Out") },
@@ -774,7 +909,10 @@ fun Idea2ImpactApp() {
                                                         ) {
                                                             viewModel.logout()
                                                         }
-                                                    }
+                                                    },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("profile_menu_sign_out")
                                                 )
                                             }
                                         }
@@ -927,6 +1065,7 @@ fun Idea2ImpactApp() {
                                     talentsCount = liveTalentsCount,
                                     verifiedOrgsCount = verifiedOrganizations.size,
                                     entranceReady = !showOpeningSplash && hasCompletedOnboarding == true,
+                                    activeSharedDetailId = selectedDetail?.id,
                                     onOpenDetail = { item ->
                                         StartupSoundPlayer.playTap(context)
                                         viewModel.openInnovationDetail(item, source = "home")
@@ -943,6 +1082,7 @@ fun Idea2ImpactApp() {
                                         StartupSoundPlayer.playTap(context)
                                         navController.navigate(AppRoute.Pricing)
                                     },
+                                    onSubmitIdea = ::openSubmitIdea,
                                     onReplayOnboarding = {
                                         StartupSoundPlayer.playTap(context)
                                         hasTrackedInitialOnboarding = true
@@ -953,16 +1093,30 @@ fun Idea2ImpactApp() {
                         }
 
                         composable<AppRoute.Marketplace> {
-                            CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this@composable) {
+                            LaunchedEffect(Unit) {
+                                viewModel.ensureMarketplaceLoaded()
+                            }
+                            CompositionLocalProvider(
+                                LocalNavAnimatedVisibilityScope provides this@composable,
+                                LocalEnableSharedElements provides false
+                            ) {
                                 MarketplaceScreen(
                                     innovationsState = innovationsState,
                                     isRefreshing = isSyncingInnovations,
                                     isOfflineCache = isShowingOfflineCache,
+                                    isWide = useRail,
+                                    activeSharedDetailId = selectedDetail?.id,
                                     searchQuery = searchQuery,
                                     recentSearches = recentSearches,
                                     selectedCategory = selectedCategory,
                                     selectedStage = selectedStage,
                                     selectedSort = selectedSort,
+                                    showBookmarkedOnly = showBookmarkedOnly,
+                                    savedCount = savedMarketplaceIds.size,
+                                    onToggleShowBookmarkedOnly = {
+                                        StartupSoundPlayer.playTap(context)
+                                        viewModel.toggleShowBookmarkedOnly()
+                                    },
                                     onSearchChange = { viewModel.setSearchQuery(it) },
                                     onSubmitSearch = { viewModel.submitSearchQuery(it) },
                                     onSelectRecentSearch = {
@@ -1015,6 +1169,10 @@ fun Idea2ImpactApp() {
                                     onToggleBookmark = {
                                         StartupSoundPlayer.playSuccess(context)
                                         viewModel.toggleBookmark(it)
+                                    },
+                                    onOpenAnalytics = {
+                                        StartupSoundPlayer.playTap(context)
+                                        navController.navigate(AppRoute.MarketAnalytics)
                                     }
                                 )
                             }
@@ -1077,7 +1235,11 @@ fun Idea2ImpactApp() {
                                     onOpenDiagnostics = {
                                         StartupSoundPlayer.playTap(context)
                                         showDiagnosticsDialog = true
-                                        viewModel.runConnectivityDiagnostics(context)
+                                        viewModel.runConnectivityDiagnostics(context, force = true)
+                                    },
+                                    onRetryConnection = {
+                                        StartupSoundPlayer.playTap(context)
+                                        viewModel.runConnectivityDiagnostics(context, force = true)
                                     },
                                     onResetChat = {
                                         StartupSoundPlayer.playTap(context)
@@ -1104,7 +1266,7 @@ fun Idea2ImpactApp() {
                                     availableInnovations = availableInnovations,
                                     verifiedOrganizations = verifiedOrganizations,
                                     savedOpportunityIds = savedOpportunityIds,
-                                    isBusy = isBusy,
+                                    isBusy = isBusy || isSubmittingProposal,
                                     onToggleTalentVisibility = { viewModel.toggleTalentVisibility(it) },
                                     onSaveMyTalentProfile = { name, role, headline, bio, skills, loc, isPub, onDone ->
                                         viewModel.saveMyTalentProfile(name, role, headline, bio, skills, loc, isPub) {
@@ -1112,8 +1274,18 @@ fun Idea2ImpactApp() {
                                             onDone()
                                         }
                                     },
-                                    onSendCollaborationProposal = { talent, inn, type, amt, msg, contact, scope, summary, onDone ->
-                                        viewModel.sendCollaborationProposal(talent, inn, type, amt, msg, contact, scope, summary) {
+                                    onSendCollaborationProposal = { talent, inn, type, amt, msg, contact, scope, summary, onErr, onDone ->
+                                        viewModel.sendCollaborationProposal(
+                                            recipientTalent = talent,
+                                            innovation = inn,
+                                            proposalType = type,
+                                            amount = amt,
+                                            message = msg,
+                                            contactInfo = contact,
+                                            shareScope = scope,
+                                            customProblemSummary = summary,
+                                            onError = onErr
+                                        ) {
                                             StartupSoundPlayer.playSuccess(context)
                                             onDone()
                                         }
@@ -1276,6 +1448,13 @@ fun Idea2ImpactApp() {
                                         navController.navigate(AppRoute.Collaborations)
                                     },
                                     authSessionState = authSessionState,
+                                    savedIdeaDraft = savedIdeaDraft,
+                                    onSubmitNewIdea = ::openSubmitIdea,
+                                    onContinueIdeaDraft = ::openSubmitIdea,
+                                    onDiscardIdeaDraft = {
+                                        StartupSoundPlayer.playTap(context)
+                                        viewModel.clearIdeaSubmissionDraft(showToast = true)
+                                    },
                                     onRetryAuthSync = {
                                         StartupSoundPlayer.playTap(context)
                                         viewModel.retryUnifiedAuthSync()
@@ -1304,7 +1483,9 @@ fun Idea2ImpactApp() {
                                         currentUserName = currentUser?.name ?: "Authorized Signer",
                                         signedNda = signedNdas[detail.id],
                                         pitchDeckState = pitchDeckState,
+                                        pitchDeckProgress = pitchDeckProgress,
                                         isBusy = isBusy,
+                                        isSubmittingProposal = isSubmittingProposal,
                                         isInIdeaPortfolio = ideaPortfolioIds.contains(detail.id),
                                         isInInvestorPortfolio = investorPortfolioIds.contains(detail.id),
                                         onBack = {
@@ -1393,6 +1574,124 @@ fun Idea2ImpactApp() {
                             }
                         }
 
+                        composable<AppRoute.ProfileSettings> {
+                            CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this@composable) {
+                                BackHandler { navController.popBackStack() }
+                                ProfileSettingsScreen(
+                                    currentUser = currentUser,
+                                    userProfile = myFirestoreProfile,
+                                    isSaving = isSavingProfileSettings,
+                                    errorMessage = profileSettingsError,
+                                    onClearError = { viewModel.clearProfileSettingsError() },
+                                    onSaveProfile = { name, bio, avatarUrl ->
+                                        viewModel.updateProfileDisplayNameAndBio(
+                                            displayName = name,
+                                            bio = bio,
+                                            avatarUrl = avatarUrl
+                                        ) {
+                                            navController.popBackStack()
+                                        }
+                                    },
+                                    onSignInClick = {
+                                        StartupSoundPlayer.playTap(context)
+                                        viewModel.openAuthModal()
+                                    },
+                                    onBack = {
+                                        StartupSoundPlayer.playTap(context)
+                                        navController.popBackStack()
+                                    },
+                                    onSubmitIdeaClick = if (currentUser != null) {
+                                        { openSubmitIdea() }
+                                    } else null
+                                )
+                            }
+                        }
+
+                        composable<AppRoute.SubmitIdea> {
+                            CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this@composable) {
+                                SubmitIdeaScreen(
+                                    initialDraft = savedIdeaDraft ?: com.example.data.model.IdeaSubmissionDraft(),
+                                    isSubmitting = isSubmittingIdea,
+                                    submitError = submitIdeaError,
+                                    lastSubmittedInnovation = lastSubmittedInnovation,
+                                    onDraftChanged = { draft ->
+                                        viewModel.saveIdeaSubmissionDraft(draft, showToast = false)
+                                    },
+                                    onSaveDraft = { draft ->
+                                        viewModel.saveIdeaSubmissionDraft(draft, showToast = true)
+                                    },
+                                    onClearDraft = {
+                                        viewModel.clearIdeaSubmissionDraft(showToast = true)
+                                    },
+                                    onSubmit = { draft ->
+                                        StartupSoundPlayer.playTap(context)
+                                        viewModel.submitGuidedIdea(draft) {
+                                            StartupSoundPlayer.playSuccess(context)
+                                        }
+                                    },
+                                    onViewInDashboard = {
+                                        StartupSoundPlayer.playTap(context)
+                                        viewModel.clearSubmitIdeaFeedback()
+                                        navController.navigate(bottomTabs[4].route) {
+                                            popUpTo(AppRoute.Home) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    },
+                                    onInspectSubmitted = { item ->
+                                        StartupSoundPlayer.playTap(context)
+                                        viewModel.clearSubmitIdeaFeedback()
+                                        viewModel.openInnovationDetail(item, source = "submit_idea")
+                                        navController.navigate(AppRoute.Detail) {
+                                            popUpTo(AppRoute.SubmitIdea) { inclusive = true }
+                                        }
+                                    },
+                                    onStartAnother = {
+                                        StartupSoundPlayer.playTap(context)
+                                        viewModel.clearSubmitIdeaFeedback()
+                                        viewModel.clearIdeaSubmissionDraft(showToast = false)
+                                    },
+                                    onBack = {
+                                        StartupSoundPlayer.playTap(context)
+                                        viewModel.clearSubmitIdeaFeedback()
+                                        navController.popBackStack()
+                                    }
+                                )
+                            }
+                        }
+
+                        composable<AppRoute.MarketAnalytics> {
+                            LaunchedEffect(Unit) {
+                                viewModel.ensureMarketplaceLoaded()
+                            }
+                            CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this@composable) {
+                                BackHandler { navController.popBackStack() }
+                                MarketAnalyticsScreen(
+                                    innovations = allMarketplaceInnovations,
+                                    isLoading = innovationsState is UiState.Loading,
+                                    isRefreshing = isSyncingInnovations,
+                                    onRefresh = {
+                                        StartupSoundPlayer.playTap(context)
+                                        viewModel.refreshMarketplace(source = "market_analytics")
+                                    },
+                                    onExploreSector = { sector ->
+                                        StartupSoundPlayer.playTap(context)
+                                        viewModel.clearMarketplaceFilters()
+                                        viewModel.setSelectedCategory(sector, source = "market_analytics")
+                                        navController.navigate(AppRoute.Marketplace) {
+                                            popUpTo(AppRoute.Home) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    },
+                                    onBack = {
+                                        StartupSoundPlayer.playTap(context)
+                                        navController.popBackStack()
+                                    }
+                                )
+                            }
+                        }
+
                         composable<AppRoute.Matches> {
                             CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this@composable) {
                                 BackHandler { navController.popBackStack() }
@@ -1400,13 +1699,23 @@ fun Idea2ImpactApp() {
                                     activeInnovation = focusedInnovation ?: selectedDetail,
                                     availableInnovations = availableInnovations,
                                     savedOpportunityIds = savedOpportunityIds,
-                                    isBusy = isBusy,
+                                    isBusy = isBusy || isSubmittingProposal,
                                     onComputeMatches = { title, desc, cat, stage, loc ->
                                         viewModel.computeEcosystemMatches(title, desc, cat, stage, loc)
                                     },
                                     onToggleSaveOrganization = { viewModel.toggleSaveOpportunity(it) },
-                                    onSendCollaborationProposal = { talent, inn, type, amt, msg, contact, scope, summary, onDone ->
-                                        viewModel.sendCollaborationProposal(talent, inn, type, amt, msg, contact, scope, summary) {
+                                    onSendCollaborationProposal = { talent, inn, type, amt, msg, contact, scope, summary, onErr, onDone ->
+                                        viewModel.sendCollaborationProposal(
+                                            recipientTalent = talent,
+                                            innovation = inn,
+                                            proposalType = type,
+                                            amount = amt,
+                                            message = msg,
+                                            contactInfo = contact,
+                                            shareScope = scope,
+                                            customProblemSummary = summary,
+                                            onError = onErr
+                                        ) {
                                             StartupSoundPlayer.playSuccess(context)
                                             onDone()
                                         }
@@ -1502,6 +1811,9 @@ fun Idea2ImpactApp() {
                                     onCreateCollaboration = { draft ->
                                         StartupSoundPlayer.playSuccess(context)
                                         viewModel.createCollaborationFromDraft(draft) { _, _ ->
+                                            com.example.ui.components.clearStartCollaborationDraft(
+                                                sourceConversationId = draft.sourceConversationId
+                                            )
                                             navController.navigate(AppRoute.CollaborationWorkspace)
                                         }
                                     },
@@ -1553,6 +1865,7 @@ fun Idea2ImpactApp() {
                                     onCreateCollaboration = { draft ->
                                         StartupSoundPlayer.playSuccess(context)
                                         viewModel.createCollaborationFromDraft(draft) { _, _ ->
+                                            com.example.ui.components.clearStartCollaborationDraft()
                                             navController.navigate(AppRoute.CollaborationWorkspace)
                                         }
                                     }
@@ -1624,6 +1937,7 @@ fun Idea2ImpactApp() {
                 !currentRouteName.contains("Copilot") &&
                 !currentRouteName.contains("Messages") &&
                 !currentRouteName.contains("CollaborationWorkspace") &&
+                !currentRouteName.contains("SubmitIdea") &&
                 !showAuthModal
             ) {
                 MovableAiPopup(
@@ -1764,7 +2078,8 @@ fun Idea2ImpactApp() {
                     onRegister = { name, email, password -> viewModel.register(name, email, password) },
                     onGoogleSignInSuccess = { viewModel.onGoogleAuthSuccess() },
                     onGoogleSignInError = { err -> viewModel.setAuthError(err) },
-                    onDismiss = { viewModel.dismissAuthModal() }
+                    onDismiss = { viewModel.dismissAuthModal() },
+                    contextNote = authModalContextNote
                 )
             }
 

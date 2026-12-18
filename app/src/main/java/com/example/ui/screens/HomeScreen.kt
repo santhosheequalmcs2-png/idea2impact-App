@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +81,7 @@ import com.example.data.seed.SeedCatalog
 import com.example.ui.components.HeroAmbientLottieBackdrop
 import com.example.ui.components.HeroIllustration
 import com.example.ui.components.InnovatorAvatarCluster
+import com.example.ui.components.PrimarySubmitIdeaButton
 import com.example.ui.components.formatCurrency
 import com.example.ui.components.shareInnovationSheet
 import com.example.ui.components.sharedInnovationBounds
@@ -99,10 +101,12 @@ fun HomeScreen(
     talentsCount: Int = SeedCatalog.talents.size,
     verifiedOrgsCount: Int = 0,
     entranceReady: Boolean = true,
+    activeSharedDetailId: String? = null,
     onOpenDetail: (BackendInnovation) -> Unit = {},
     onExploreInnovations: (category: String) -> Unit,
     onMeetBuilders: () -> Unit,
     onOpenPricing: () -> Unit,
+    onSubmitIdea: () -> Unit = {},
     onReplayOnboarding: () -> Unit = {}
 ) {
     var heroVisible by remember { mutableStateOf(false) }
@@ -194,6 +198,126 @@ fun HomeScreen(
                                     HeroIllustration(
                                         modifier = Modifier.fillMaxWidth()
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1B. Prominent Creator CTA Banner ("Have an idea? Bring it to life.")
+        item(key = "home_submit_idea_cta") {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                tonalElevation = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_creator_cta_card")
+            ) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.08f)
+                                )
+                            )
+                        )
+                        .padding(18.dp)
+                ) {
+                    val useRowButtons = maxWidth >= 340.dp
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lightbulb,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = stringResource(R.string.home_creator_cta_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        Text(
+                            text = stringResource(R.string.home_creator_cta_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = stringResource(R.string.home_creator_cta_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (useRowButtons) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                PrimarySubmitIdeaButton(
+                                    onClick = onSubmitIdea,
+                                    testTagName = "home_submit_idea_button",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics.tap()
+                                        onExploreInnovations("All")
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("home_cta_explore_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.home_creator_cta_secondary),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                PrimarySubmitIdeaButton(
+                                    onClick = onSubmitIdea,
+                                    testTagName = "home_submit_idea_button",
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics.tap()
+                                        onExploreInnovations("All")
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("home_cta_explore_button")
+                                ) {
+                                    Text(stringResource(R.string.home_creator_cta_secondary))
                                 }
                             }
                         }
@@ -306,10 +430,15 @@ fun HomeScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        val enableShared = activeSharedDetailId == item.id
                                         Surface(
                                             color = MaterialTheme.colorScheme.primaryContainer,
                                             shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier.sharedInnovationElement("innovation_category_${item.id}")
+                                            modifier = if (enableShared) {
+                                                Modifier.sharedInnovationElement("innovation_category_${item.id}")
+                                            } else {
+                                                Modifier
+                                            }
                                         ) {
                                             Text(
                                                 text = item.category,
@@ -321,7 +450,11 @@ fun HomeScreen(
                                         Surface(
                                             color = EmeraldSuccess.copy(alpha = 0.16f),
                                             shape = RoundedCornerShape(20.dp),
-                                            modifier = Modifier.sharedInnovationElement("innovation_stage_${item.id}")
+                                            modifier = if (enableShared) {
+                                                Modifier.sharedInnovationElement("innovation_stage_${item.id}")
+                                            } else {
+                                                Modifier
+                                            }
                                         ) {
                                             Text(
                                                 text = item.stage,
@@ -338,7 +471,11 @@ fun HomeScreen(
                                         style = MaterialTheme.typography.titleSmall,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.sharedInnovationBounds("innovation_title_${item.id}")
+                                        modifier = if (activeSharedDetailId == item.id) {
+                                            Modifier.sharedInnovationBounds("innovation_title_${item.id}")
+                                        } else {
+                                            Modifier
+                                        }
                                     )
 
                                     Text(
